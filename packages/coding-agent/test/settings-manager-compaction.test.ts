@@ -15,15 +15,16 @@ describe("compaction model overrides", () => {
 
 	it("uses the discovered GLM context and reserves its output budget by default", () => {
 		const glm = { provider: "pioneer", id: "glm-5.3-flash-local", maxTokens: 16384 };
-		expect(SettingsManager.inMemory().getCompactionSettings(glm)).toEqual({
+		const manager = SettingsManager.inMemory();
+		expect(manager.getCompactionSettings(glm)).toEqual({
 			...defaults,
 			maxContextTokens: 0,
 			reserveTokens: 16384,
 		});
-		const manager = SettingsManager.inMemory({
-			compaction: { modelOverrides: { "pioneer/glm-5.3-flash-local": { maxContextTokens: 32768 } } },
-		});
+		manager.setCompactionMaxContextTokens(glm, 32768);
 		expect(manager.getCompactionSettings(glm).maxContextTokens).toBe(32768);
+		manager.setCompactionMaxContextTokens(glm, undefined);
+		expect(manager.getCompactionSettings(glm).maxContextTokens).toBe(0);
 	});
 
 	it("resolves each field independently and keeps individual getters consistent", () => {

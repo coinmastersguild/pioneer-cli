@@ -15,7 +15,7 @@ export interface OfficeEvent {
 }
 export interface OfficeIdentity {
 	id: string;
-	companyId: string;
+	companyId?: string;
 	companyName: string;
 	username: string;
 }
@@ -151,7 +151,6 @@ export class OfficeConnection {
 				if (
 					!record(self) ||
 					typeof self.id !== "string" ||
-					typeof self.companyId !== "string" ||
 					typeof self.username !== "string" ||
 					!self.isWorkspaceAgent ||
 					!Array.isArray(self.channels) ||
@@ -161,12 +160,12 @@ export class OfficeConnection {
 				}
 				this.identity = {
 					id: self.id,
-					companyId: self.companyId,
-					companyName: String(self.companyName ?? "Office"),
+					companyId: typeof self.companyId === "string" ? self.companyId : undefined,
+					companyName: String(self.companyName ?? `Office at ${new URL(this.options.url).host}`),
 					username: self.username,
 				};
 				mkdirSync(this.options.stateDir, { recursive: true, mode: 0o700 });
-				const key = createHash("sha256").update(`${self.companyId}:${self.id}`).digest("hex");
+				const key = createHash("sha256").update(`${this.options.url}:${self.id}`).digest("hex");
 				const path = join(this.options.stateDir, `${key}.json`);
 				this.release = await lockfile.lock(path, {
 					realpath: false,

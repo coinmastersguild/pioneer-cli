@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import chalk from "chalk";
 import { APP_NAME, CONFIG_DIR_NAME } from "../../config.ts";
-import { validateMcpServerConfig } from "../../core/mcp-servers.ts";
+import { DEFAULT_MCP_EXPOSURE, validateMcpServerConfig } from "../../core/mcp-servers.ts";
 import { ProjectTrustStore } from "../../core/trust-manager.ts";
 import { openBrowser } from "../../utils/open-browser.ts";
 import {
@@ -447,7 +447,7 @@ async function list(
 				source: entry.source,
 				...(entry.override ? { override: entry.override } : {}),
 				enabled: entry.config.enabled !== false,
-				exposure: entry.config.exposure ?? "codemode",
+				exposure: entry.config.exposure ?? DEFAULT_MCP_EXPOSURE,
 				transport: describeTransport(entry),
 				state: "disabled",
 				tools: [],

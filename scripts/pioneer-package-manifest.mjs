@@ -23,7 +23,7 @@ export function pioneerPackageManifest(source) {
 		license: source.license,
 		author: "Pioneer Platform",
 		contributors: [source.author],
-		repository: { type: "git", url: "git+https://github.com/coinmastersguild/pi-mono.git", directory: "packages/coding-agent" },
+		repository: { type: "git", url: "git+https://github.com/coinmastersguild/pioneer-cli.git", directory: "packages/coding-agent" },
 		publishConfig: { access: "public" },
 	};
 }

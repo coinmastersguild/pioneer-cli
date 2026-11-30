@@ -43,6 +43,7 @@ import type {
 	ToolResultMessage,
 	Usage,
 } from "@earendil-works/pi-ai/compat";
+import { fetchApiContextWindow, lowerCapAfterOverflow, parseOverflowLimit } from "./context-cap.ts";
 import {
 	clampThinkingLevel,
 	cleanupSessionResources,
@@ -404,6 +405,9 @@ export class AgentSession {
 	private _compactionAbortController: AbortController | undefined = undefined;
 	private _autoCompactionAbortController: AbortController | undefined = undefined;
 	private _overflowRecoveryAttempted = false;
+
+	/** Called when a provider overflow lowers the working-context cap for the current model. */
+	onContextCapLowered?: (from: number, to: number) => void;
 
 	// Branch summarization state
 	private _branchSummaryAbortController: AbortController | undefined = undefined;
@@ -3037,6 +3041,7 @@ export class AgentSession {
 		const recoverableLength =
 			sameModel && assistantIsProjected && isRecoverableLength(assistantMessage, messageModel.maxTokens);
 		if (contextOverflow || recoverableLength) {
+			if (explicitOverflow) this._lowerCapAfterOverflow(assistantMessage.errorMessage);
 			const willRetry = assistantMessage.stopReason !== "stop";
 
 			// Case 2: the response completed successfully. Compact, but do not retry because
@@ -4261,6 +4266,44 @@ export class AgentSession {
 			cost: usageTotals.cost,
 			contextUsage: this.getContextUsage(),
 		};
+	}
+
+	/** Current working-context cap in tokens for the active model (0 = uncapped). */
+	getContextCap(): number {
+		return this.settingsManager.getCompactionMaxContextTokens(this.model);
+	}
+
+	/** Set the working-context cap live and remember it for this model; undefined restores the default. */
+	setContextCap(tokens: number | undefined): void {
+		if (this.model) this.settingsManager.setCompactionMaxContextTokens(this.model, tokens);
+	}
+
+	/** Context window the Pioneer API advertises for the active model, or undefined when unavailable. */
+	async detectApiContextWindow(signal?: AbortSignal): Promise<number | undefined> {
+		const model = this.model;
+		if (!model || model.provider !== "pioneer") return undefined;
+		try {
+			const resolved = await this._modelRuntime.getAuth(model);
+			if (!resolved) return undefined;
+			const headers: Record<string, string> = {};
+			for (const [key, value] of Object.entries(resolved.auth.headers ?? {})) {
+				if (value !== null) headers[key] = value;
+			}
+			if (resolved.auth.apiKey) headers.authorization = `Bearer ${resolved.auth.apiKey}`;
+			return await fetchApiContextWindow(model.baseUrl, model.id, headers, signal);
+		} catch {
+			return undefined;
+		}
+	}
+
+	private _lowerCapAfterOverflow(errorMessage: string | undefined): void {
+		const current = this.getContextCap();
+		if (current <= 0) return;
+		const failed = this.getContextUsage()?.tokens ?? 0;
+		const next = lowerCapAfterOverflow(current, failed, parseOverflowLimit(errorMessage));
+		if (next === undefined) return;
+		this.setContextCap(next);
+		this.onContextCapLowered?.(current, next);
 	}
 
 	getContextUsage(): ContextUsage | undefined {

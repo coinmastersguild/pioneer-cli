@@ -232,7 +232,7 @@ describe("MCP config", () => {
 		expect(getMcpToolExposure(config, "list_issues")).toBe("deferred");
 		// Only `*` is special.
 		expect(getMcpToolExposure({ command: "x", toolExposure: { "get_file.*": "direct" } }, "get_file_x")).toBe(
-			"codemode",
+			"deferred",
 		);
 	});
 
@@ -757,7 +757,7 @@ describe("MCP servers section", () => {
 
 	it("lists servers with how their tools are reached and the first line of their description", () => {
 		const section = renderServersSection([
-			server("docs", "Docs search.\nMore."),
+			server("docs", "Docs search.\nMore.", "codemode"),
 			server("later", undefined, "deferred"),
 			server("direct", "Declared.", "direct"),
 			{ entry: server("plain").entry, connection: { instructions: "From instructions." } },
@@ -765,7 +765,7 @@ describe("MCP servers section", () => {
 		expect(section?.split("\n").slice(1)).toEqual([
 			"- mcp__docs (codemode): Docs search.",
 			"- mcp__later (tool_search)",
-			"- mcp__plain (codemode): From instructions.",
+			"- mcp__plain (tool_search): From instructions.",
 		]);
 		expect(renderServersSection([server("direct", "Declared.", "direct")])).toBeUndefined();
 	});
@@ -775,7 +775,7 @@ describe("MCP servers section", () => {
 		const section = renderServersSection(servers) ?? "";
 		expect(section.length).toBeLessThanOrEqual(MAX_SERVERS_SECTION_CHARS);
 		expect(section.split("\n")).toHaveLength(41);
-		expect(section).toContain("- mcp__server39 (codemode): x");
+		expect(section).toContain("- mcp__server39 (tool_search): x");
 	});
 
 	it("leaves out the last servers when their names alone do not fit", () => {
