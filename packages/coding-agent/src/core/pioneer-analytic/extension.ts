@@ -218,7 +218,8 @@ export const createPioneerAnalyticExtension: ExtensionFactory = (pi: ExtensionAP
 	});
 
 	pi.on("before_agent_start", async (event) => {
-		if (!runtime.enabled) return undefined;
+		// Runs started by custom messages carry no user prompt to rank tools and context against.
+		if (!runtime.enabled || event.messageType !== "user") return undefined;
 		runtime.lastTask = event.prompt;
 		const allTools = pi.getAllTools();
 		let selectedTools: ToolInfo[];

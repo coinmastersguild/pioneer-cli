@@ -1,7 +1,7 @@
 import type { AuthEvent } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.ts";
-import { findInitialModel } from "../src/core/model-resolver.ts";
+import { findInitialModel, resolveCliModel } from "../src/core/model-resolver.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { loginPioneerInBrowser } from "../src/core/pioneer-login.ts";
 import { RuntimeCredentials } from "../src/core/runtime-credentials.ts";
@@ -238,7 +238,10 @@ describe("Pioneer browser sign-in", () => {
 		expect((await findInitialModel(options)).model).toMatchObject({ provider: "pioneer", id: "auto" });
 		expect((await modelRuntime.getAuth("pioneer"))?.auth.apiKey).toBe(KEY);
 		expect(
-			(await findInitialModel({ ...options, cliProvider: "anthropic", cliModel: "claude-opus-4-8" })).model,
-		).toMatchObject({ provider: "anthropic", id: "claude-opus-4-8" });
+			resolveCliModel({ modelRuntime, cliProvider: "anthropic", cliModel: "claude-opus-4-8" }).model,
+		).toMatchObject({
+			provider: "anthropic",
+			id: "claude-opus-4-8",
+		});
 	});
 });

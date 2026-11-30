@@ -1,4 +1,4 @@
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ExtensionAPI } from "../core/extensions/types.ts";
 import { PioneerCoreClient, PioneerCoreError } from "../core/pioneer-core.ts";
 import { PrivateMemoryStore, privateMemoryDirectory } from "../core/privacy/memory.ts";
