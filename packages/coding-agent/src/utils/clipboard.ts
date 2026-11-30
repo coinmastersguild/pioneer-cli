@@ -8,8 +8,13 @@ import { isWSL } from "./wsl.ts";
 
 const MAX_OSC52_ENCODED_LENGTH = 100_000;
 
+/**
+ * Remote sessions also emit OSC 52 so the client terminal receives the copy. PI_CLIPBOARD_OSC52=1
+ * covers remote clients that leave no SSH markers, such as multiplexer attaches (#10114, #10835)
+ * or IDE daemons (#10826).
+ */
 function isRemoteSession(env: NodeJS.ProcessEnv): boolean {
-	return Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.MOSH_CONNECTION);
+	return Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.MOSH_CONNECTION || env.PI_CLIPBOARD_OSC52 === "1");
 }
 
 function emitOsc52(text: string): boolean {
@@ -101,7 +106,7 @@ export async function copyToClipboard(text: string): Promise<void> {
 		else if (p === "win32") commands.push(["clip", []]);
 		else {
 			if (env.TERMUX_VERSION) commands.push(["termux-clipboard-set", []]);
-			if (env.WAYLAND_DISPLAY) commands.push(["wl-copy", []]);
+			if (env.WAYLAND_DISPLAY) commands.push(["wl-copy", ["-t", "text/plain"]]);
 			if (env.DISPLAY) {
 				commands.push(["xclip", ["-selection", "clipboard"]], ["xsel", ["--clipboard", "--input"]]);
 			}
@@ -114,7 +119,7 @@ export async function copyToClipboard(text: string): Promise<void> {
 		}
 	}
 	let osc52Emitted = false;
-	if (!copied && p === "linux" && isWSL(env)) {
+	if (!copied && isWSL(p, env)) {
 		// Windows Terminal supports OSC 52; prefer it over the slower PowerShell round trip.
 		if (env.WT_SESSION) osc52Emitted = emitOsc52(text);
 		copied = osc52Emitted || (await copyViaWindowsClipboard(text));

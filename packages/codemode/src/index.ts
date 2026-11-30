@@ -1,12 +1,11 @@
 export {
 	DEFAULT_INPUT_SCHEMA_MAX_CHARS,
-	MCP_TYPESCRIPT_PREAMBLE,
-	mcpStructuredContentSchema,
 	type RenderDeclarationsOptions,
 	renderDeclarations,
 	renderToolOutputType,
 	renderToolSample,
 	renderToolSignature,
+	resolveSchemaRef,
 	schemaToType,
 } from "./declarations.ts";
 export { toCodemodeIdentifier } from "./identifier.ts";
@@ -45,12 +44,19 @@ export {
 export type {
 	CodemodeCall,
 	CodemodeCallStatus,
+	CodemodeDeclaredGlobal,
+	CodemodeDeclaredTool,
+	CodemodeDuring,
 	CodemodeError,
 	CodemodeErrorKind,
 	CodemodeExecuteOptions,
+	CodemodeHostCall,
 	CodemodeJsonSchema,
+	CodemodeOutcome,
 	CodemodeOutputItem,
 	CodemodeResult,
+	CodemodeRun,
+	CodemodeRunOptions,
 	CodemodeSandboxBaseOptions,
 	CodemodeSandboxOptions,
 	CodemodeStoreWrites,

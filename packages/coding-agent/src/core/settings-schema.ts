@@ -1,5 +1,5 @@
-import { ModelThinkingLevelSchema } from "@earendil-works/pi-ai/providers/model-schema";
 import { type Static, type TSchemaOptions, Type } from "typebox";
+import { ModelThinkingLevelSchema } from "./pi-ai-schemas.ts";
 import { SETTINGS_DEFAULTS } from "./settings-defaults.ts";
 
 function nonNegativeSafeInteger(options: { default?: number; description?: string } = {}) {
@@ -153,6 +153,33 @@ const WarningSettingsSchema = Type.Object({
 	anthropicExtraUsage: Type.Optional(Type.Boolean({ default: SETTINGS_DEFAULTS.warnings.anthropicExtraUsage })),
 });
 
+const NoticeSettingsSchema = Type.Object({
+	cacheMisses: Type.Optional(
+		Type.Boolean({
+			description: "Show a notice when a response re-bills a significant part of the prompt cache.",
+			default: SETTINGS_DEFAULTS.notices.cacheMisses,
+		}),
+	),
+	cacheWarming: Type.Optional(
+		Type.Boolean({
+			description: "Show the cost of cache warming requests.",
+			default: SETTINGS_DEFAULTS.notices.cacheWarming,
+		}),
+	),
+	compactionCosts: Type.Optional(
+		Type.Boolean({
+			description: "Show the cost of compactions and branch summaries.",
+			default: SETTINGS_DEFAULTS.notices.compactionCosts,
+		}),
+	),
+	reasoningDrops: Type.Optional(
+		Type.Boolean({
+			description: "Show a notice when a provider drops reasoning items from a request.",
+			default: SETTINGS_DEFAULTS.notices.reasoningDrops,
+		}),
+	),
+});
+
 function codemodeMode(options?: TSchemaOptions) {
 	return Type.Union([Type.Literal("on"), Type.Literal("only")], options);
 }
@@ -215,6 +242,11 @@ export const SettingsSchema = Type.Object(
 	{
 		$schema: Type.Optional(Type.String({ description: "JSON Schema reference." })),
 		lastChangelogVersion: Type.Optional(Type.String()),
+		extensionChangelogVersions: Type.Optional(
+			Type.Record(Type.String(), Type.String(), {
+				description: "Last seen changelog version per extension package.",
+			}),
+		),
 		defaultProvider: Type.Optional(Type.String()),
 		defaultModel: Type.Optional(Type.String()),
 		defaultThinkingLevel: Type.Optional(ModelThinkingLevelSchema),
@@ -228,6 +260,13 @@ export const SettingsSchema = Type.Object(
 				[Type.Literal("auto"), Type.Literal("sse"), Type.Literal("websocket"), Type.Literal("websocket-cached")],
 				{ default: SETTINGS_DEFAULTS.transport },
 			),
+		),
+		sessionShareDestination: Type.Optional(
+			Type.Union([Type.Literal("auto"), Type.Literal("gist"), Type.Literal("radius")], {
+				description:
+					'Destination used by /share. "auto" uses Radius when authenticated and otherwise creates a GitHub gist.',
+				default: SETTINGS_DEFAULTS.sessionShareDestination,
+			}),
 		),
 		steeringMode: Type.Optional(
 			Type.Union([Type.Literal("all"), Type.Literal("one-at-a-time")], {
@@ -244,12 +283,6 @@ export const SettingsSchema = Type.Object(
 		branchSummary: Type.Optional(BranchSummarySettingsSchema),
 		retry: Type.Optional(RetrySettingsSchema),
 		hideThinkingBlock: Type.Optional(Type.Boolean({ default: SETTINGS_DEFAULTS.hideThinkingBlock })),
-		showCacheMissNotices: Type.Optional(
-			Type.Boolean({
-				description: "Show cache cost and provider recovery notices.",
-				default: SETTINGS_DEFAULTS.showCacheMissNotices,
-			}),
-		),
 		externalEditor: Type.Optional(
 			Type.String({ description: "Command for Ctrl+G external editor; takes precedence over VISUAL and EDITOR." }),
 		),
@@ -279,16 +312,17 @@ export const SettingsSchema = Type.Object(
 					'Command used for npm package lookup and installation, in argv form such as ["mise", "exec", "node@20", "--", "npm"].',
 			}),
 		),
+		selfUpdateCommand: Type.Optional(
+			Type.Array(Type.String(), {
+				minItems: 1,
+				description:
+					'Command `pi update` runs to update Pi itself, in argv form such as ["mise", "use", "-g", "npm:{packageName}@{version}"]. Placeholders: {packageName}, {version}, {installSpec}. PI_SELF_UPDATE_COMMAND takes precedence. Global setting only.',
+			}),
+		),
 		collapseChangelog: Type.Optional(
 			Type.Boolean({
 				description: "Show the condensed changelog after update; use /changelog for the full changelog.",
 				default: SETTINGS_DEFAULTS.collapseChangelog,
-			}),
-		),
-		enableInstallTelemetry: Type.Optional(
-			Type.Boolean({
-				description: "Send an anonymous version and update ping after changelog-detected updates.",
-				default: SETTINGS_DEFAULTS.enableInstallTelemetry,
 			}),
 		),
 		enableAnalytics: Type.Optional(
@@ -386,6 +420,7 @@ export const SettingsSchema = Type.Object(
 		),
 		markdown: Type.Optional(MarkdownSettingsSchema),
 		warnings: Type.Optional(WarningSettingsSchema),
+		notices: Type.Optional(NoticeSettingsSchema),
 		codemode: Type.Optional(CodemodeSettingsSchema),
 		sessionDir: Type.Optional(
 			Type.String({
@@ -450,6 +485,12 @@ export const SettingsSchema = Type.Object(
 		websockets: Type.Optional(
 			Type.Boolean({ description: "Legacy setting migrated to transport.", deprecated: true }),
 		),
+		showCacheMissNotices: Type.Optional(
+			Type.Boolean({
+				description: "Legacy setting migrated to notices.",
+				deprecated: true,
+			}),
+		),
 	},
 	{ additionalProperties: true },
 );
@@ -467,16 +508,19 @@ export interface ThinkingBudgetsSettings extends Static<typeof ThinkingBudgetsSe
 export type MermaidRenderingMode = NonNullable<Static<typeof MarkdownSettingsSchema>["mermaid"]>;
 export interface MarkdownSettings extends Static<typeof MarkdownSettingsSchema> {}
 export interface WarningSettings extends Static<typeof WarningSettingsSchema> {}
+export interface NoticeSettings extends Static<typeof NoticeSettingsSchema> {}
 export type CodemodeMode = Static<typeof CodemodeModeSchema>;
 export interface CodemodeSettings extends Static<typeof CodemodeSettingsSchema> {}
 export type DefaultProjectTrust = NonNullable<SettingsInput["defaultProjectTrust"]>;
 export type QuietStartup = NonNullable<SettingsInput["quietStartup"]>;
 export type TransportSetting = NonNullable<SettingsInput["transport"]>;
+export type SessionShareDestination = NonNullable<SettingsInput["sessionShareDestination"]>;
 export type PackageSource = Static<typeof PackageSourceSchema>;
 export type FullscreenExitOutput = NonNullable<SettingsInput["fullscreenExitOutput"]>;
 export type TuiMode = NonNullable<SettingsInput["tuiMode"]>;
 export type CacheWarmingMode = NonNullable<SettingsInput["cacheWarming"]>;
-export interface Settings extends Omit<SettingsInput, "queueMode" | "retry" | "skills" | "websockets"> {
+export interface Settings
+	extends Omit<SettingsInput, "queueMode" | "retry" | "showCacheMissNotices" | "skills" | "websockets"> {
 	retry?: RetrySettings;
 	skills?: string[];
 }

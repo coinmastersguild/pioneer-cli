@@ -10,7 +10,7 @@ import { SettingsManager } from "../src/core/settings-manager.ts";
 import { SettingsSchema } from "../src/core/settings-schema.ts";
 import { validateThemeJson } from "../src/modes/interactive/theme/theme-schema.ts";
 
-const schemaBaseUrl = "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/schemas";
+const schemaBaseUrl = "https://pi.dev/schemas";
 const temporaryDirectories: string[] = [];
 
 afterEach(() => {
@@ -252,7 +252,7 @@ describe("generated configuration schemas", () => {
 			path,
 			JSON.stringify({
 				$schema: schemaUrl("models"),
-				providers: { demo: { baseUrl: "http://localhost:8080/v1", models: [{ id: "demo" }] } },
+				providers: { demo: { baseUrl: "http://localhost:9931/v1", models: [{ id: "demo" }] } },
 			}),
 		);
 

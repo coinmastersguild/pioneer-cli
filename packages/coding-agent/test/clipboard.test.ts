@@ -1,3 +1,4 @@
+import type * as FsModule from "node:fs";
 import { existsSync, readFileSync } from "node:fs";
 import type * as OsModule from "node:os";
 import type { NativeClipboard } from "@earendil-works/pi-tui";
@@ -23,6 +24,15 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@earendil-works/pi-tui", () => ({ getNativeClipboard: mocks.getNativeClipboard }));
 vi.mock("../src/utils/clipboard-command.ts", () => ({ runClipboardCommand: mocks.command }));
+// Tests select WSL through its variables; hide the host's /proc/version so a WSL host behaves like any Linux host.
+vi.mock("node:fs", async () => {
+	const actual = await vi.importActual<typeof FsModule>("node:fs");
+	const readFileSync = ((path: FsModule.PathOrFileDescriptor, options?: Parameters<typeof actual.readFileSync>[1]) => {
+		if (path === "/proc/version") throw new Error("ENOENT");
+		return actual.readFileSync(path, options);
+	}) as typeof actual.readFileSync;
+	return { ...actual, readFileSync };
+});
 vi.mock("node:os", async () => ({
 	...(await vi.importActual<typeof OsModule>("node:os")),
 	platform: mocks.platform,
@@ -41,7 +51,9 @@ beforeEach(() => {
 		"TERMUX_VERSION",
 		"WT_SESSION",
 		"WSL_DISTRO_NAME",
+		"WSL_INTEROP",
 		"WSLENV",
+		"PI_CLIPBOARD_OSC52",
 	])
 		vi.stubEnv(name, "");
 	mocks.platform.mockReturnValue("darwin");
@@ -150,6 +162,26 @@ describe("copyToClipboard", () => {
 		expect(osc52Writes).toHaveLength(1);
 		expect(mocks.command).not.toHaveBeenCalled();
 	});
+	test.each([
+		["darwin", undefined],
+		["win32", undefined],
+		["linux", ":99"],
+	] as const)("PI_CLIPBOARD_OSC52=1 emits OSC 52 after a successful %s copy", async (platform, display) => {
+		// Regression test for #10826, #10835, #10114: remote clients without SSH markers.
+		mocks.platform.mockReturnValue(platform);
+		if (display) vi.stubEnv("DISPLAY", display);
+		vi.stubEnv("PI_CLIPBOARD_OSC52", "1");
+		await copyToClipboard("hello");
+		if (platform === "linux") {
+			expect(mocks.command).toHaveBeenCalledWith("xclip", ["-selection", "clipboard"], {
+				input: "hello",
+				timeoutMs: 5000,
+			});
+		} else {
+			expect(mocks.clipboard.setText).toHaveBeenCalledWith("hello");
+		}
+		expect(osc52Writes).toEqual([`\x1b]52;c;${Buffer.from("hello").toString("base64")}\x07`]);
+	});
 	test("a rejected native write falls back to pbcopy", async () => {
 		mocks.clipboard.setText.mockRejectedValue(new Error("native failed"));
 		await copyToClipboard("hello");
@@ -163,6 +195,16 @@ describe("copyToClipboard", () => {
 		});
 		await copyToClipboard("hello");
 		expect(mocks.command).toHaveBeenCalledOnce();
+	});
+	test("wl-copy copies as text/plain", async () => {
+		// Regression test for #12374: an inferred type such as application/x-ruby is dropped by Klipper.
+		mocks.platform.mockReturnValue("linux");
+		vi.stubEnv("WAYLAND_DISPLAY", "wayland-0");
+		await copyToClipboard("def foo");
+		expect(mocks.command).toHaveBeenCalledExactlyOnceWith("wl-copy", ["-t", "text/plain"], {
+			input: "def foo",
+			timeoutMs: 5000,
+		});
 	});
 	test("tries xclip and xsel after wl-copy fails", async () => {
 		mocks.platform.mockReturnValue("linux");

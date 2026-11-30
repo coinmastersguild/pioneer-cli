@@ -16,8 +16,8 @@ export function opencodeGoProvider(): Provider<OpenCodeGoApi> {
 		auth: { apiKey: envApiKeyAuth("OpenCode API key", ["OPENCODE_API_KEY"]) },
 		models: Object.values(OPENCODE_GO_MODELS),
 		api: {
-			"google-generative-ai": withOpenCodeSessionHeader(googleGenerativeAIApi()),
 			"anthropic-messages": withOpenCodeSessionHeader(anthropicMessagesApi()),
+			"google-generative-ai": withOpenCodeSessionHeader(googleGenerativeAIApi()),
 			"openai-completions": withOpenCodeSessionHeader(openAICompletionsApi()),
 			"openai-responses": withOpenCodeSessionHeader(openAIResponsesApi()),
 		},

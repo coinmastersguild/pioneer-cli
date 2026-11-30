@@ -3,7 +3,10 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { renderToolOutputType } from "@earendil-works/pi-codemode/declarations";
 import {
+	createMcpResultSchema,
+	createMcpToolName,
 	type JsonRpcMessage,
 	LATEST_PROTOCOL_VERSION,
 	McpAuthRequiredError,
@@ -11,10 +14,10 @@ import {
 	McpSessionExpiredError,
 } from "@earendil-works/pi-mcp";
 import { createInMemoryTransportPair, type InMemoryTransport } from "@earendil-works/pi-mcp/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemoryAuthStorageBackend } from "../src/core/auth-storage.ts";
-import { truncateMiddle } from "../src/core/tools/truncate.ts";
 import {
+	addMcpServerConfig,
 	getMcpToolExposure,
 	loadMcpConfig,
 	type McpServerEntry,
@@ -27,7 +30,7 @@ import {
 	McpServerConnection,
 	McpServerLog,
 } from "../src/extensions/mcp/runtime.ts";
-import { convertMcpResult, createMcpToolName } from "../src/extensions/mcp/tools.ts";
+import { convertMcpResult } from "../src/extensions/mcp/tools.ts";
 
 // Config values are resolved at connect time, so the literal reference must survive loading.
 // biome-ignore lint/suspicious/noTemplateCurlyInString: literal config value reference
@@ -114,6 +117,28 @@ describe("MCP config", () => {
 		expect(JSON.parse(readFileSync(project, "utf8")).mcpServers.tools).toEqual({ enabled: true });
 	});
 
+	// Regression: #11191.
+	it("reads and edits mcp.json files that start with a UTF-8 BOM", () => {
+		const paths = setup({}, {});
+		const global = join(paths.agentDir, "mcp.json");
+		const project = join(paths.cwd, ".pi", "mcp.json");
+		writeFileSync(global, '\uFEFF{"mcpServers":{"demo":{"command":"echo","enabled":false}}}\n');
+		writeFileSync(project, '\uFEFF{"mcpServers":{"local":{"command":"local-cmd"}}}\n');
+
+		const loaded = loadMcpConfig({ ...paths, projectTrusted: true });
+		expect(loaded.errors).toEqual([]);
+		expect(loaded.servers.map((server) => [server.name, server.scope])).toEqual([
+			["demo", "global"],
+			["local", "project"],
+		]);
+
+		expect(addMcpServerConfig(global, "other", { command: "other-cmd" })).toBe(false);
+		expect(JSON.parse(readFileSync(global, "utf8")).mcpServers).toEqual({
+			demo: { command: "echo", enabled: false },
+			other: { command: "other-cmd" },
+		});
+	});
+
 	// Regression: #10239.
 	it("rejects server names that differ only in - and _", () => {
 		const paths = setup({ mcpServers: { "work-files": { command: "a" }, work_files: { command: "b" } } }, {});
@@ -184,7 +209,8 @@ describe("MCP config", () => {
 						url: "https://a.example/mcp",
 						oauth: { clientRegistration: "cimd", callbackUrl: "http://localhost/callback" },
 					},
-					badRegistration: { url: "https://a.example/mcp", oauth: { clientRegistration: "auto" } },
+					auto: { url: "https://a.example/mcp", oauth: { clientRegistration: "auto", clientName: "x" } },
+					badRegistration: { url: "https://a.example/mcp", oauth: { clientRegistration: "oidc" } },
 					cimdClient: { url: "https://a.example/mcp", oauth: { clientRegistration: "cimd", clientId: "x" } },
 					cimdPath: {
 						url: "https://a.example/mcp",
@@ -195,14 +221,14 @@ describe("MCP config", () => {
 			{},
 		);
 		const { servers, errors } = loadMcpConfig({ ...paths, projectTrusted: false });
-		expect(servers.map((server) => server.name)).toEqual(["ok", "ipv6", "same", "named", "metadata", "cimd"]);
+		expect(servers.map((server) => server.name)).toEqual(["ok", "ipv6", "same", "named", "metadata", "cimd", "auto"]);
 		expect(errors).toEqual([
 			expect.stringContaining('server "remote": oauth.callbackUrl must be an http URI on localhost'),
 			expect.stringContaining('server "both": oauth.callbackUrl and oauth.callbackPort name different ports'),
 			expect.stringContaining('server "scope": oauth.scope must be a string'),
 			expect.stringContaining('server "unnamed": oauth.clientName must be a non-empty string'),
 			expect.stringContaining('server "plainMetadata": oauth.authServerMetadataUrl must be an https URL'),
-			expect.stringContaining('server "badRegistration": oauth.clientRegistration must be "dcr" or "cimd"'),
+			expect.stringContaining('server "badRegistration": oauth.clientRegistration must be "auto", "dcr", or "cimd"'),
 			expect.stringContaining('server "cimdClient": oauth.clientRegistration "cimd" cannot be combined'),
 			expect.stringContaining('server "cimdPath": oauth.clientRegistration "cimd" requires oauth.callbackUrl'),
 		]);
@@ -278,6 +304,36 @@ describe("MCP tools", () => {
 		expect(second).toMatch(/^mcp__s__a_b_[0-9a-f]{8}$/);
 	});
 
+	it("declares the CallToolResult scripts receive, keeping references in the server's output schema", () => {
+		const content =
+			'content: Array<{ data?: string; mimeType?: string; text?: string; type: "text" | "image" | "audio" | "resource_link" | "resource"; [key: string]: unknown; }>; isError?: boolean;';
+		// #10416: without an output schema, structured content may be any JSON value.
+		expect(renderToolOutputType(createMcpResultSchema(undefined) as never)).toBe(
+			`{ ${content} structuredContent?: unknown; [key: string]: unknown; }`,
+		);
+
+		const hit = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+		const schema = createMcpResultSchema({
+			type: "object",
+			properties: {
+				hits: { type: "array", items: { $ref: "#/$defs/Hit~1v1" } },
+				again: { $ref: "#/properties/hits" },
+				children: { type: "array", items: { $ref: "#" } },
+				// A property named like a keyword whose value is data.
+				default: { $ref: "#/definitions/Hit" },
+				remote: { $ref: "https://example.com/schema.json" },
+			},
+			required: ["hits"],
+			$defs: { "Hit/v1": { ...hit, default: { $ref: "#/stays" } } },
+			definitions: { Hit: hit },
+		}) as unknown as { properties: { structuredContent: { $defs: Record<string, { default: unknown }> } } };
+		// Data that looks like a reference is kept as is.
+		expect(schema.properties.structuredContent.$defs["Hit/v1"].default).toEqual({ $ref: "#/stays" });
+		expect(renderToolOutputType(schema as never)).toBe(
+			`{ ${content} structuredContent?: { again?: Array<{ id: string; }>; children?: Array<{ again?: Array<{ id: string; }>; children?: Array<unknown>; default?: { id: string; }; hits: Array<{ id: string; }>; remote?: unknown; }>; default?: { id: string; }; hits: Array<{ id: string; }>; remote?: unknown; }; [key: string]: unknown; }`,
+		);
+	});
+
 	it("converts results, passing the CallToolResult to scripts and flagging errors", async () => {
 		const blocks = [
 			{ type: "resource_link" as const, uri: "file:///a", name: "a" },
@@ -303,6 +359,12 @@ describe("MCP tools", () => {
 		expect((await convertMcpResult("docs", "t", { content: [], structuredContent: { n: 1 } })).content).toEqual([
 			{ type: "text", text: '{\n  "n": 1\n}' },
 		]);
+		// #10416: array structured content reaches the model as JSON and scripts as sent.
+		expect(await convertMcpResult("docs", "t", { content: [], structuredContent: [{ id: 1 }] })).toEqual({
+			content: [{ type: "text", text: '[\n  {\n    "id": 1\n  }\n]' }],
+			details: { server: "docs", tool: "t" },
+			structuredContent: { content: [], structuredContent: [{ id: 1 }] },
+		});
 		expect(await convertMcpResult("docs", "t", { content: [{ type: "text", text: "nope" }], isError: true })).toEqual(
 			{
 				content: [{ type: "text", text: "nope" }],
@@ -387,25 +449,15 @@ describe("MCP tools", () => {
 		await convertMcpResult("docs", "small", { content: [{ type: "text", text: "ok" }] }, { saveOutput });
 		expect(saved).toHaveLength(1);
 	});
-
-	it("cuts multi-byte text only at character boundaries", () => {
-		const text = `${"é".repeat(20_000)}end`;
-		const result = truncateMiddle(text, 1001);
-		expect(result.truncated).toBe(true);
-		expect(result.content).not.toContain("\uFFFD");
-		expect(result.content.endsWith("end")).toBe(true);
-		const [head, tail] = result.content.split(/…\d+ chars truncated…/);
-		expect(Buffer.byteLength(head)).toBeLessThanOrEqual(500);
-		expect(Buffer.byteLength(tail)).toBeLessThanOrEqual(501);
-		expect(Array.from(head).length + Array.from(tail).length + result.removedChars).toBe(Array.from(text).length);
-	});
 });
 
 describe("MCP connections", () => {
 	const servers: InMemoryTransport[] = [];
 
 	/** In-memory server that answers initialize, tools/list, and tools/call with "ok". */
-	function createTransport(options: { expireFirstCall?: boolean; methods?: string[]; noTools?: boolean } = {}) {
+	function createTransport(
+		options: { expireFirstCall?: boolean; methods?: string[]; noTools?: boolean; resources?: boolean } = {},
+	) {
 		const pair = createInMemoryTransportPair();
 		servers.push(pair.server);
 		pair.server.onMessage((message) => {
@@ -418,7 +470,10 @@ describe("MCP connections", () => {
 							id: message.id,
 							result: {
 								protocolVersion: LATEST_PROTOCOL_VERSION,
-								capabilities: options.noTools ? { prompts: {} } : { tools: {} },
+								capabilities: {
+									...(options.noTools ? { prompts: {} } : { tools: {} }),
+									...(options.resources ? { resources: {} } : {}),
+								},
 								serverInfo: { name: "fake", version: "1.0.0" },
 							},
 						}
@@ -527,6 +582,177 @@ for await (const line of createInterface({ input: process.stdin })) {
 		expect(connection.state).toBe("connected");
 		expect(connection.tools).toEqual([]);
 		expect(methods).toEqual(["initialize"]);
+		await connection.close();
+	});
+
+	/**
+	 * In-memory server that only speaks MCP 2026-07-28 and records requests: it rejects `initialize`.
+	 * After that, `exit`: it is gone, as rmcp servers are; `refuse`: it refuses stateless requests on
+	 * that connection, as Python servers tie a process to the revision of its first message; `ignore`:
+	 * it does not answer them. `listChanged` advertises tool list changes.
+	 */
+	function createStatelessTransport(
+		requests: { method: string; params: unknown }[],
+		kind: "stay" | "exit" | "refuse" | "ignore" = "stay",
+		listChanged = false,
+	) {
+		const pair = createInMemoryTransportPair();
+		servers.push(pair.server);
+		let rejected = false;
+		pair.server.onMessage((message) => {
+			if (!("id" in message) || !("method" in message)) return;
+			requests.push({ method: message.method, params: message.params });
+			const reply = (payload: Record<string, unknown>) =>
+				queueMicrotask(
+					() => void pair.server.send({ jsonrpc: "2.0", id: message.id, ...payload } as JsonRpcMessage),
+				);
+			if (rejected && kind === "exit") {
+				void pair.server.close();
+			} else if (rejected && kind === "refuse") {
+				reply({ error: { code: -32600, message: "This connection serves the handshake protocol era" } });
+			} else if (rejected && kind === "ignore") {
+				// No answer.
+			} else if (message.method === "initialize") {
+				reply({
+					error: { code: -32022, message: "Unsupported protocol version", data: { supported: ["2026-07-28"] } },
+				});
+				rejected = true;
+			} else if (message.method === "server/discover") {
+				reply({ result: { supportedVersions: ["2026-07-28"], capabilities: { tools: { listChanged } } } });
+			} else if (message.method === "subscriptions/listen") {
+				const meta = { "io.modelcontextprotocol/subscriptionId": message.id };
+				queueMicrotask(
+					() =>
+						void pair.server.send({
+							jsonrpc: "2.0",
+							method: "notifications/subscriptions/acknowledged",
+							params: { _meta: meta, notifications: { toolsListChanged: true } },
+						}),
+				);
+			} else if (message.method === "tools/list") {
+				reply({ result: { tools: [{ name: "echo", inputSchema: { type: "object" } }] } });
+			} else {
+				reply({ result: { resultType: "complete", content: [{ type: "text", text: "ok" }] } });
+			}
+		});
+		void pair.server.start();
+		return pair.client;
+	}
+
+	it("connects to servers that only speak MCP 2026-07-28, asking for log messages", async () => {
+		const requests: { method: string; params: unknown }[] = [];
+		const log = new McpServerLog(join(tmpdir(), "unused-mcp.log"));
+		const { connection } = connect(
+			{ name: "fake", config: { command: "unused" }, source: "test" },
+			[() => createStatelessTransport(requests)],
+			log,
+		);
+		expect((await connection.getClient()).protocolVersion).toBe("2026-07-28");
+		expect(connection.tools.map((tool) => tool.name)).toEqual(["echo"]);
+		expect(await connection.callTool("echo", {}, {})).toEqual({
+			resultType: "complete",
+			content: [{ type: "text", text: "ok" }],
+		});
+		expect(requests.map((request) => request.method)).toEqual([
+			"initialize",
+			"server/discover",
+			"tools/list",
+			"tools/call",
+		]);
+		expect(requests[1]?.params).toMatchObject({
+			_meta: {
+				"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+				"io.modelcontextprotocol/clientInfo": { name: "pi" },
+				"io.modelcontextprotocol/clientCapabilities": { roots: {} },
+				"io.modelcontextprotocol/logLevel": "info",
+			},
+		});
+		await connection.close();
+
+		// Pinned, the server is not asked to initialize.
+		requests.length = 0;
+		const pinned = connect({ name: "fake", config: { command: "unused", protocol: "2026-07-28" }, source: "test" }, [
+			() => createStatelessTransport(requests),
+		]);
+		await pinned.connection.getClient();
+		expect(requests.map((request) => request.method)).toEqual(["server/discover", "tools/list"]);
+		await pinned.connection.close();
+	});
+
+	it("starts a stdio server again with MCP 2026-07-28 when it is gone after rejecting initialize", async () => {
+		const requests: { method: string; params: unknown }[] = [];
+		const { connection, opened } = connect({ name: "fake", config: { command: "unused" }, source: "test" }, [
+			() => createStatelessTransport(requests, "exit"),
+			() => createStatelessTransport(requests, "exit"),
+		]);
+		expect((await connection.getClient()).protocolVersion).toBe("2026-07-28");
+		expect(opened()).toBe(2);
+		expect(requests.map((request) => request.method)).toEqual([
+			"initialize",
+			"server/discover",
+			"server/discover",
+			"tools/list",
+		]);
+		await connection.close();
+
+		// Only once, and not for servers that answer `initialize`.
+		const legacy = connect({ name: "fake", config: { command: "unused" }, source: "test" }, [
+			() => createTransport(),
+		]);
+		await legacy.connection.getClient();
+		expect(legacy.opened()).toBe(1);
+		await legacy.connection.close();
+	});
+
+	it("starts a stdio server again with MCP 2026-07-28 when it refuses it after rejecting initialize", async () => {
+		const requests: { method: string; params: unknown }[] = [];
+		const { connection, opened } = connect({ name: "fake", config: { command: "unused" }, source: "test" }, [
+			() => createStatelessTransport(requests, "refuse"),
+			() => createStatelessTransport(requests, "refuse"),
+		]);
+		expect((await connection.getClient()).protocolVersion).toBe("2026-07-28");
+		expect(opened()).toBe(2);
+		expect(requests.map((request) => request.method)).toEqual([
+			"initialize",
+			"server/discover",
+			"server/discover",
+			"tools/list",
+		]);
+		await connection.close();
+	});
+
+	it("reports the first failure when starting the server again does not help, and not after a timeout", async () => {
+		const requests: { method: string; params: unknown }[] = [];
+		const refusing = connect({ name: "fake", config: { command: "unused" }, source: "test" }, [
+			() => createStatelessTransport(requests, "refuse"),
+			() => createTransport({ noTools: true }),
+		]);
+		// The rejection proved a server of 2026-07-28, so its refusal of server/discover is the error.
+		await expect(refusing.connection.getClient()).rejects.toThrow(
+			'MCP server "fake" failed to connect: This connection serves the handshake protocol era',
+		);
+		expect(refusing.opened()).toBe(2);
+
+		const ignoring = connect({ name: "fake", config: { command: "unused", timeout: 0.05 }, source: "test" }, [
+			() => createStatelessTransport(requests, "ignore"),
+		]);
+		await expect(ignoring.connection.getClient()).rejects.toThrow("MCP request timed out after 50ms");
+		expect(ignoring.opened()).toBe(1);
+	});
+
+	it("follows tool changes of MCP 2026-07-28 servers through a subscription", async () => {
+		const requests: { method: string; params: unknown }[] = [];
+		const { connection } = connect(
+			{ name: "fake", config: { command: "unused", protocol: "2026-07-28" }, source: "test" },
+			[() => createStatelessTransport(requests, "stay", true)],
+		);
+		await connection.getClient();
+		await vi.waitFor(() => expect(requests.map((request) => request.method)).toContain("subscriptions/listen"));
+		const listen = requests.find((request) => request.method === "subscriptions/listen");
+		expect(listen?.params).toMatchObject({ notifications: { toolsListChanged: true } });
+
+		await servers.at(-1)?.send({ jsonrpc: "2.0", method: "notifications/tools/list_changed", params: {} });
+		await vi.waitFor(() => expect(requests.filter((request) => request.method === "tools/list")).toHaveLength(2));
 		await connection.close();
 	});
 
@@ -742,6 +968,19 @@ for await (const line of createInterface({ input: process.stdin })) {
 		);
 		expect(await connection.callTool("echo", {}, {})).toEqual({ content: [{ type: "text", text: "ok" }] });
 		expect(() => connection.oauthSettings()).toThrow("oauth.clientSecret");
+		await connection.close();
+	});
+
+	// #10526: listing every resource can take long (a large drive), so connecting must not wait for it.
+	it("connects to servers with resources without listing them", async () => {
+		const methods: string[] = [];
+		const { connection } = connect({ name: "fake", config: { command: "unused" }, source: "test" }, [
+			() => createTransport({ resources: true, methods }),
+		]);
+		await connection.getClient();
+		expect(connection.state).toBe("connected");
+		expect(connection.hasResources).toBe(true);
+		expect(methods).toEqual(["initialize", "tools/list"]);
 		await connection.close();
 	});
 });

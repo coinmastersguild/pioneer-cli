@@ -18,9 +18,9 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { homedir, constants as osConstants, tmpdir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { StreamDecoder } from "./decode.ts";
 import {
 	type BinaryReader,
@@ -28,6 +28,7 @@ import {
 	type ExecutionEnv,
 	ExecutionError,
 	err,
+	type FileChange,
 	FileError,
 	type FileInfo,
 	type FileKind,
@@ -41,7 +42,6 @@ import {
 	type TextLine,
 	type TextLineReader,
 	toError,
-	type WatchChange,
 	type WatchTarget,
 } from "./index.ts";
 import { LineScanner } from "./line-scan.ts";
@@ -189,14 +189,28 @@ async function runCommand(
 	});
 }
 
-async function findBashOnPath(): Promise<string | null> {
-	const result =
-		process.platform === "win32"
-			? await runCommand("where", ["bash.exe"], 5000)
-			: await runCommand("which", ["bash"], 5000);
+async function findExecutableOnPath(executable: string): Promise<string | null> {
+	const result = await runCommand(process.platform === "win32" ? "where" : "which", [executable], 5000);
 	if (result.status !== 0 || !result.stdout) return null;
 	const firstMatch = result.stdout.trim().split(/\r?\n/)[0];
 	return firstMatch && (await pathExists(firstMatch)) ? firstMatch : null;
+}
+
+// Keep in sync with packages/coding-agent/src/utils/shell.ts.
+// Git for Windows reports its POSIX shell as `<root>/usr/bin/sh.exe`.
+const GIT_FOR_WINDOWS_SHELL_SUFFIX = win32.join("usr", "bin", "sh.exe");
+
+// Git Bash of the Git for Windows installation whose git.exe is on PATH, wherever it is installed.
+// Returns the `<root>\bin\bash.exe` launcher, which sets up MSYSTEM and PATH for `usr\bin\bash.exe`.
+async function findGitBashOfGitOnPath(): Promise<string | null> {
+	const git = await findExecutableOnPath("git.exe");
+	if (!git) return null;
+	const result = await runCommand(git, ["var", "GIT_SHELL_PATH"], 5000);
+	if (result.status !== 0) return null;
+	const gitShell = win32.normalize(result.stdout.trim());
+	if (!gitShell.toLowerCase().endsWith(`\\${GIT_FOR_WINDOWS_SHELL_SUFFIX}`)) return null;
+	const bash = win32.join(gitShell.slice(0, -GIT_FOR_WINDOWS_SHELL_SUFFIX.length), "bin", "bash.exe");
+	return (await pathExists(bash)) ? bash : null;
 }
 
 interface ShellConfig {
@@ -205,8 +219,17 @@ interface ShellConfig {
 	commandTransport?: "argv" | "stdin";
 }
 
+// Keep in sync with packages/coding-agent/src/utils/shell.ts.
 function isLegacyWslBashPath(path: string): boolean {
-	const normalized = path.replace(/\//g, "\\").toLowerCase();
+	const normalized = win32.normalize(path).toLowerCase();
+	const systemRoot = process.env.SystemRoot;
+	if (systemRoot) {
+		if (!/^[a-z]:[\\/]/i.test(systemRoot)) return false;
+		return ["System32", "Sysnative"].some(
+			(directory) => normalized === win32.join(systemRoot, directory, "bash.exe").toLowerCase(),
+		);
+	}
+	// Fall back to conventional launcher paths only when the Windows directory is unknown.
 	return /^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$/.test(normalized);
 }
 
@@ -232,7 +255,12 @@ async function getShellConfig(customShellPath?: string): Promise<Result<ShellCon
 				return ok(getBashShellConfig(candidate));
 			}
 		}
-		const bashOnPath = await findBashOnPath();
+		// Must precede the generic bash.exe lookup, which usually finds the WSL launcher in System32 first.
+		const gitBash = await findGitBashOfGitOnPath();
+		if (gitBash) {
+			return ok(getBashShellConfig(gitBash));
+		}
+		const bashOnPath = await findExecutableOnPath("bash.exe");
 		if (bashOnPath) {
 			return ok(getBashShellConfig(bashOnPath));
 		}
@@ -243,7 +271,8 @@ async function getShellConfig(customShellPath?: string): Promise<Result<ShellCon
 					`  1. Install Git for Windows: https://git-scm.com/download/win\n` +
 					`  2. Add your bash to PATH (Cygwin, MSYS2, etc.)\n` +
 					"  3. Configure an explicit shellPath\n\n" +
-					`Searched Git Bash in:\n${candidates.map((path) => `  ${path}`).join("\n")}`,
+					`Searched Git Bash in:\n${candidates.map((path) => `  ${path}`).join("\n")}\n` +
+					"  the Git for Windows installation of git.exe on PATH",
 			),
 		);
 	}
@@ -251,7 +280,7 @@ async function getShellConfig(customShellPath?: string): Promise<Result<ShellCon
 	if (await pathExists("/bin/bash")) {
 		return ok(getBashShellConfig("/bin/bash"));
 	}
-	const bashOnPath = await findBashOnPath();
+	const bashOnPath = await findExecutableOnPath("bash");
 	if (bashOnPath) {
 		return ok(getBashShellConfig(bashOnPath));
 	}
@@ -275,7 +304,7 @@ function killProcessTree(pid: number): void {
 	if (process.platform === "win32") {
 		try {
 			const child = spawn(
-				join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+				join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"),
 				["/F", "/T", "/PID", String(pid)],
 				{
 					stdio: "ignore",
@@ -405,32 +434,29 @@ class NodeTextLineReader implements TextLineReader {
 		if (this.closed) return err(new FileError("invalid", "Text line reader is closed", this.path));
 
 		try {
-			while (true) {
-				const newline = this.buffered.indexOf("\n");
-				if (newline !== -1) {
-					const text = this.buffered.slice(0, newline);
-					this.buffered = this.buffered.slice(newline + 1);
-					return ok({ text, terminated: true });
-				}
-				if (this.ended) {
-					if (this.buffered.length === 0) return ok(undefined);
-					const text = this.buffered;
-					this.buffered = "";
-					return ok({ text, terminated: false });
-				}
-
+			let newline = this.buffered.indexOf("\n");
+			while (newline === -1 && !this.ended) {
 				// Explicit positions allow an aborted read to be retried without skipping bytes.
 				const { bytesRead } = await this.file.read(this.chunk, 0, this.chunk.length, this.byteOffset);
 				const afterReadAbort = abortResult<TextLine | undefined>(context.abortSignal, this.path);
 				if (afterReadAbort) return afterReadAbort;
 				this.byteOffset += bytesRead;
-				if (bytesRead === 0) {
-					this.buffered += this.decoder.decode();
-					this.ended = true;
-				} else {
-					this.buffered += this.decoder.decode(this.chunk.subarray(0, bytesRead));
-				}
+				this.ended = bytesRead === 0;
+				const text = this.ended ? this.decoder.decode() : this.decoder.decode(this.chunk.subarray(0, bytesRead));
+				// Only the new text is scanned, so a line longer than one read is not rescanned per read.
+				const found = text.indexOf("\n");
+				if (found !== -1) newline = this.buffered.length + found;
+				this.buffered += text;
 			}
+			if (newline !== -1) {
+				const text = this.buffered.slice(0, newline);
+				this.buffered = this.buffered.slice(newline + 1);
+				return ok({ text, terminated: true });
+			}
+			if (this.buffered.length === 0) return ok(undefined);
+			const text = this.buffered;
+			this.buffered = "";
+			return ok({ text, terminated: false });
 		} catch (error) {
 			return err(toFileError(error, this.path));
 		}
@@ -618,7 +644,7 @@ export class NodeExecutionEnv implements ExecutionEnv {
 
 	async watch(
 		targets: readonly WatchTarget[],
-		onChange: (change: WatchChange) => void,
+		onChange: (change: FileChange) => void,
 		context: Context,
 	): Promise<Result<FileWatcher, FileError>> {
 		const aborted = abortResult<FileWatcher>(context.abortSignal);
@@ -632,7 +658,7 @@ export class NodeExecutionEnv implements ExecutionEnv {
 			);
 			const afterOpenAbort = abortResult<FileWatcher>(context.abortSignal);
 			if (afterOpenAbort) {
-				await watcher.close(context);
+				await watcher.stop(context);
 				return afterOpenAbort;
 			}
 			return ok(watcher);
@@ -1116,6 +1142,8 @@ export class NodeExecutionEnv implements ExecutionEnv {
 					const info = fileInfoFromStats(entryPath, await lstat(entryPath));
 					if (info.ok) infos.push(info.value);
 				} catch (error) {
+					// Removed between enumeration and lstat: not part of the listing any more.
+					if (isNodeError(error) && error.code === "ENOENT") continue;
 					return err(toFileError(error, entryPath));
 				}
 			}

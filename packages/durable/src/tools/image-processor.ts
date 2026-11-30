@@ -1,3 +1,5 @@
+import type { Api, Model } from "@earendil-works/pi-ai";
+
 /** Limits an image the model sees must keep; the defaults below are the coding agent's. */
 export type ImageLimits = {
 	/** Pixels. Default 2000. */
@@ -9,6 +11,16 @@ export type ImageLimits = {
 };
 
 export const DEFAULT_IMAGE_LIMITS: ImageLimits = { maxWidth: 2000, maxHeight: 2000, maxBytes: 4.5 * 1024 * 1024 };
+
+/** The limits of images sent to `model`: its `inputLimits.images.resize`, each absent one `DEFAULT_IMAGE_LIMITS`'s. */
+export function imageLimits(model: Model<Api> | undefined): ImageLimits {
+	const resize = model?.inputLimits?.images?.resize;
+	return {
+		maxWidth: resize?.maxWidth ?? DEFAULT_IMAGE_LIMITS.maxWidth,
+		maxHeight: resize?.maxHeight ?? DEFAULT_IMAGE_LIMITS.maxHeight,
+		maxBytes: resize?.maxBytes ?? DEFAULT_IMAGE_LIMITS.maxBytes,
+	};
+}
 
 /** An image the model can take: a supported format, within the limits, as base64. */
 export type PreparedImage = {
@@ -36,31 +48,42 @@ export type ImageProcessor = {
 	prepare(bytes: Uint8Array, mimeType: string, limits: ImageLimits): Promise<PreparedImage | undefined>;
 };
 
+/** What preparing changed, for the model: the format, and the size with the factor that maps coordinates back. */
+export function preparedNotes(image: PreparedImage): string[] {
+	const notes: string[] = [];
+	if (image.convertedFrom !== undefined) notes.push(`Converted from ${image.convertedFrom} to ${image.mimeType}.`);
+	if (image.resized !== undefined) {
+		const { from, to } = image.resized;
+		const scale = (from.width / to.width).toFixed(2);
+		notes.push(
+			`Resized from ${from.width}x${from.height} to ${to.width}x${to.height}. Multiply coordinates by ${scale} to map them to the original.`,
+		);
+	}
+	return notes;
+}
+
 /** Formats every provider takes inline; others, such as BMP, need converting. */
 export const INLINE_IMAGE_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
-const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/** Standard base64 of `bytes`, without platform APIs such as `Buffer` or `btoa`. */
+/**
+ * Standard base64 of `bytes`. `btoa` takes a binary string, built 8 KiB at a time: a single `String.fromCharCode`
+ * call with megabytes of arguments overflows the stack.
+ */
 export function toBase64(bytes: Uint8Array): string {
 	const parts: string[] = [];
-	let chunk = "";
-	for (let i = 0; i < bytes.length; i += 3) {
-		const a = bytes[i]!;
-		const b = bytes[i + 1];
-		const c = bytes[i + 2];
-		chunk += BASE64[a >> 2]!;
-		chunk += BASE64[((a & 3) << 4) | ((b ?? 0) >> 4)]!;
-		chunk += b === undefined ? "=" : BASE64[((b & 15) << 2) | ((c ?? 0) >> 6)]!;
-		chunk += c === undefined ? "=" : BASE64[c & 63]!;
-		// Join in pieces: one string grown a character at a time is slow for megabytes.
-		if (chunk.length >= 8192) {
-			parts.push(chunk);
-			chunk = "";
-		}
+	for (let i = 0; i < bytes.length; i += 8192) {
+		// `apply` takes any array-like, though its type asks for an array.
+		parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 8192) as unknown as number[]));
 	}
-	parts.push(chunk);
-	return parts.join("");
+	return btoa(parts.join(""));
+}
+
+/** The bytes of standard base64 `data`. */
+export function fromBase64(data: string): Uint8Array {
+	const binary = atob(data);
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+	return bytes;
 }
 
 /** The length of the base64 of `byteLength` bytes. */
