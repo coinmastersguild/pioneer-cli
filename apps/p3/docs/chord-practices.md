@@ -32,7 +32,7 @@ session workers           one process per session: host at Session({ id }), its 
   does not exist, and no worker reaches another session's worker (`apps/p3/src/server.ts`).
 - **Reload:** applying a plugin's new code restarts its live objects on that code; documents and tables stay; running
   calls finish on the old code. Server first, then workers, then clients. Base code (`src/`, the API, Chord) changes
-  only with a restart. Everything a plugin keeps across a reload is in its store.
+  only with a restart: an apply answers "restart needed" with the changed files. Everything a plugin keeps across a reload is in its store.
 - **The base** (`apps/p3/src/`) is only what must exist before plugins load: per host kind a bootstrap (`server.ts`:
   the data directory's socket, `server.sock`, which is the lock and the command's channel (`local-socket.ts`); the
   store, the host, Chord's HTTP and plugins components, the route to session workers; `worker.ts`: the session's
@@ -60,7 +60,10 @@ session workers           one process per session: host at Session({ id }), its 
   (run some sessions elsewhere, count or delay starts), contribute a wrap, never a second runner: a second contribution
   to `WorkerRunners` is a misconfiguration, reported as a conflict naming both plugins and not used (the first by plugin
   name is). A wrap that runs sessions elsewhere answers `pids()` for its own workers plus `inner.pids()`, and keeps
-  what it runs in its object: the base composes it again when the runner or a wrap changes. The `runner` plugin forks
+  what it runs in its object: the base composes it again when the runner or a wrap changes. A start answers a
+  `StartedWorker` (the link and `refused()`): the route calls `refused` when it does not take the link (the session
+  was stopped while it started, or the server closes), and the runner stops that worker as a stop, never a crash; a
+  wrap that adapts the link keeps the inner start's `refused`, called on its own object. The `runner` plugin forks
   one process per session, its directory `<data directory>/workers/<session id>` (ids are the sessions plugin's UUIDs). A worker
   stops itself once it was idle for its idle time (the runner's worker facet: no holds, calls, jobs or lingering
   objects, and every `WorkerBusy` count 0; the harness contributes "a run is active"); its store's commits settle
@@ -110,10 +113,11 @@ test/session.test.ts the plugin tier test of the session kind (on the things plu
 ```
 
 **One audience per contract.** The owner, a session's worker and the server never share a contract; what some callers
-of one audience may do and others not is a `grantable(...)` member or a flag their admission grants (Chord slice 15:
-`state: { history: grantable(...) }`, `methods: { send: grantable(method(...)) }`, `flags: { export:
-messages.message("…") }`, the label a message of the plugin's `messages.ts`, which the contract file may import: Chord's
-`plugin-authoring.md`, "What a plugin may import"). A worker reading its own session gets its own contract.
+of one audience may do and others not is a tick their admission grants (Chord D149: `ticks: { send: { label:
+messages.message("…"), gives: ["say", "history"] }, export: { label: messages.message("…") } }`, a tick giving members
+and other ticks or nothing, its label a message of the plugin's `messages.ts`, which the contract file may import:
+Chord's `plugin-authoring.md`, "What a plugin may import"; a tick is named unlike every member). A worker reading its
+own session gets its own contract.
 
 ```ts
 // kind.ts: the session kind. A session is a session workspace (a kind of the things plugin): its ticks are its rights,
@@ -217,7 +221,15 @@ reference or a native.
   ([ERNDL-1192](https://linear.app/earendil/issue/ERNDL-1192)).
 
 **Lists**
-- One remote object per screen, the screen's own id in its params; `self.list` tiles pages between fixed bookmarks,
+- A list member is `listOf(Row)` (`{ rows, moreAfter }`), and a `self.list` value backs only such a member (Chord
+  refuses a plain member that reaches a list, through derives too). It is followed: the list and every read only it
+  needs run while a holder watches it (a page's `useWatch`, a test's `watch`); a holder that never looks (an agent
+  that only adds) costs no run and no bytes, and `ref.list.value` throws `not_ready` until something follows it. A
+  member beside the list reads its own sources (notes' `order` reads its row), or is `whileFollowed(schema)` so it
+  sleeps with the list. The same holds for another object's list: a plain member may not read a reference's
+  `listOf` (or `whileFollowed`) member; one that summarizes it is followed too. A paused list comes back as a first
+  page; `more` on it answers `null` (ERNDL-1242).
+- One remote object per screen, the screen's own id in its params; `self.list` is the query's rows through one end,
   so rows that reorder leave no gap and no duplicate, and `more` sends only new rows. Never chain pages, never grow
   "the first n".
 - Drive a list from what the person has (their memberships, their shares, what they created); an `exists` is never
@@ -308,6 +320,7 @@ reference or a native.
 | Mistake | Fix |
 | --- | --- |
 | The newest 200 as "the list" | `self.list` with `more` |
+| A list declared as a plain member: it ran and crossed the link for every holder, an agent's unread one grew 1,049 rows over 1,000 notes | `listOf(Row)`: followed only while watched (ERNDL-1242) |
 | A facts document beside each row, written twice | the worker reads its row with `self.liveQuery` by id |
 | Two page objects tiled by row number: a row moving to the top fell between them | one list per screen; pages bounded by bookmarks inside `self.list` |
 | Growing a window ("first 100, then 150") re-sent every loaded row | `more` on the same object: only new rows travel |
@@ -341,7 +354,7 @@ reference or a native.
 | The base's composed `LinkOpened` made each link's disposer inside the function that had the request: V8 keeps one context per scope, so every open link kept its request (headers, cookie) | a closure that outlives its call is made in a function of its own, given only what it needs; a GC test through the composed registry |
 | A failed store (`storage_failed`) was only logged: the server answered `running` with a closed host | the server closes and exits non-zero; the supervisor starts it again |
 | A second runner contributed to change how workers run (it sorted first, so the route used it): the first runner still ran a held worker, and the status, which named only the second's, hid it from `p3 stop` | one runner; a plugin contributes a wrap (`WorkerRunnerWraps`) over it, and a second runner is reported as a conflict |
-| A built-in plugin's page part took a new component token through `/v1/web`: on a running server that is the page's base bundle, built at start, so after an apply the token was `undefined` and the page part threw | built-in plugins import each other's contract files by path; what comes through `/v1` is the base, which changes only with a restart (being changed, decision 139: an apply will rebuild the page base, and every facet will import through `/v1/*`) |
+| A built-in plugin's page part took a new component token through `/v1/web`: on a running server that is the page's base bundle, built at start, so after an apply the token was `undefined` and the page part threw | built-in plugins import each other's contract files by path; what comes through `/v1` is the base, which changes only with a restart (decision 139: every facet imports through `/v1/*`; its rebuild of the page base on apply was reversed by Mario, D129: an apply answers "restart needed" with the changed files) |
 | The login kind's create hook took its maker from `ctx.principal`: the hook runs inside the things store's `create`, whose caller is the server code holding the store, so every login looked made by the server | the things plugin hands the hook its maker (`by`); never read a caller from a `ctx` that passed through another plugin's store |
 | A test waited for a worker's state by reading Linux's `/proc/<pid>/stat` (stopped by `SIGSTOP`): on a POSIX system without `/proc` it never saw it | the process says it over IPC (a socket the test listens on) or writes a marker file; the test answers to let it go on |
 | A workspace's removal read a table again (`tx.get`) after a `deleteWhere` on it in the same transaction: Chord refuses that | read everything a transaction needs first, then write; the deletes come last |

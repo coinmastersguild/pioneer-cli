@@ -38,11 +38,15 @@ things](https://linear.app/earendil/issue/ERNDL-1148); decisions are cited by nu
   (`thingHarnessPart`, `ThingHarnessParts`): a plugin of another root cannot write a harness part today. Decision 139:
   every built-in facet will import through the API, as a third party does, and the "never through `/v1/web`" comments
   go. Until then a built-in kind imports by path.
-- **List members.** `listOf(Row)` and `whileFollowed(schema)` come with [ERNDL-1180 Chord: state no holder watches
-  does not run or cross the link](https://linear.app/earendil/issue/ERNDL-1180) (decisions 138, 141): section 6.
 - **Harness parts with nothing held** (decision 142, ERNDL-1193): section 8.
 - **The Settings form** (`settingsOf`, `settingsForm`; decision 143): section 7.
 - **`useAction`** becomes a shared hook of the web API: section 9.
+- **Kinds in the target API (p4; decisions 172, 173):** a kind's file is `contract.ts`, its ticks are its Chord
+  contract's own (Chord's `grantable(...)` members and flags are gone), one version with `Kind.evolve` replacing
+  `ticksVersion` and `migrateTicks`, built-in kinds only through `/v1`, the make naming (`input`, `making`,
+  `makeThing`), and member names never equal to tick names (`linkThing`, `castVote`). Main's p3 keeps `kind.ts`,
+  `ticksVersion` and the names below until p4 replaces it; p4's guide is `thing-practices.md`
+  ([ERNDL-1255 p4: Guides follow the new words: thing-practices.md and names.md](https://linear.app/earendil/issue/ERNDL-1255)), and `target-api.md` wins.
 
 ## Starting a kind
 
@@ -151,7 +155,7 @@ export const Notes = NotesKind.contract;
 | `defaultGrants` | `everyone`, `agents`: what a new link starts with; `[]` lets the party in with no tick. `guests` decided on purpose and written down: no key (not let in) or `[]` (plain members) (guide 2.3, 2.4) | `notes/kind.ts:86`; `environments/kind.ts:45` (`everyone: []`) |
 | `settings` | names of state members; changed only through `configure` (section 7) | `notes/kind.ts:88`; `prompt/instructions-kind.ts:36` |
 | `create.input` | the schema of what the create step hands over; the store checks it before the hook runs; the hook checks only what the schema cannot say (a family type's own settings). A kind without one takes no input | `providers/kind.ts:61` with its hook `providers/server.ts:65-71`; `environments/kind.ts:40` with `environments/machines.ts:138-152` |
-| `ticksVersion`, `migrateTicks` | absent until a tick name changes meaning (guide 1.3 to 1.6) | `canvas/kind.ts:153-154`, tested in `canvas/test/server.test.ts`; `things/test/migration.test.ts` |
+| `ticksVersion`, `migrateTicks` | absent until a tick name changes meaning (guide 1.3 to 1.6). The ticks are the Chord contract's too (Chord D149), so any change of a tick (added, removed, renamed, another `gives`) changes the contract's fingerprint, as a member change does: holders of the old code wait `contract_mismatch` until they reload | `canvas/kind.ts:153-154`, tested in `canvas/test/server.test.ts`; `things/test/migration.test.ts` |
 | the contract | `export const <Thing> = <Thing>Kind.contract`, the name every holder imports | all |
 
 - **A seeded thing.** Any kind may seed one thing in Pi where it is served: `serveThing(…, { one: { name } })`; the
@@ -220,15 +224,16 @@ A held thing is one object per caller, and each reads for itself in `implement`.
 (`self.liveQuery` of the same named query with the same arguments): a hundred holders of one checklist are one read of
 its items. A `self.list` is each caller's own and runs once per holder.
 
-**Worked example: notes' list.** The member is `list: NotesPage` (`notes/kind.ts:36`: `{ rows, moreAfter }`) with the
-method `more`. `implement` makes the caller's list from the store's named query (`notes/server.ts:38`), hands out
-`list.value` (here with the authors' names laid over, `notes/server.ts:114-125`) and forwards `more` to
+**Worked example: notes' list.** The member is `list: NotesPage` (`notes/kind.ts:49`: `listOf(Note)`, `{ rows,
+moreAfter }`) with the method `more`. `implement` makes the caller's list from the store's named query
+(`notes/server.ts:38`), hands out `list.value` (here with the authors' names laid over, `notes/server.ts:105-117`,
+`withNames`) and forwards `more` to
 `list.more(ctx)`. The view shows `list.rows` and a More button while `list.moreAfter` (`notes/notes-view.tsx:68-78`).
 The agent's tool pages with `page`, a plain method read now (`notes/server.ts:80-99`), so its hold does not grow.
 
 | What is read | How | Example |
 | --- | --- | --- |
-| a list that pages | `self.list` per caller, in `implement`: each caller has its own pages and its own runs (one per holder per write: the counted test pins the number); never a hand-made shared paging. **Being changed:** with ERNDL-1180 the member is declared `listOf(Row)` (which implies `whileFollowed`: it runs only while someone watches it), and a member derived from a list reads its own sources or is followed too (decisions 138, 141). Until then: `obj({ rows: arr(Row), moreAfter: bool() })` | `notes/server.ts:38` |
+| a list that pages | `self.list` per caller, in `implement`: each caller has its own list, its rows through one end (Chord's lists, ERNDL-1177): a note written costs each holder's list one keyed lookup and no run, as the counted test pins; never a hand-made shared paging. The member is `listOf(Row)`: followed, so the list and every read only it needs run while a holder watches it, and `more` on an unwatched list answers `null`; a `self.list` value backs only such a member, and a member beside it reads its own sources (notes' `order` reads its row) or is `whileFollowed(schema)` (decisions 138, 141; ERNDL-1242; the rule: `chord-practices.md`, "Lists") | `notes/kind.ts:49`, `notes/server.ts:38` |
 | a small set read whole | each caller's own `self.liveQuery`, with a bound the store's write enforces | `checklist/server.ts:21` |
 | anything with a native (a folder watcher, a connection) | one `local` object per thing, `<plugin>.<what> { thing }`, in a file of its own; every caller's object hands out its members | `prompt/set.ts:22-68` (one folder watcher per set) |
 | a page read now, not followed (an agent's tool) | a plain method over the named query's `.page` | `notes/server.ts:80-99` |
