@@ -4124,7 +4124,7 @@ export class InteractiveMode {
 				this.flushPendingBashComponents();
 				this.ui.requestRender();
 				if (!event.aborted && !this.dialogueLoop?.state.active) {
-					const last = this.session.messages.findLast((message) => message.role === "assistant");
+					const last = this.session.messages?.findLast((message) => message.role === "assistant");
 					if (last?.role === "assistant" && (last.stopReason === "stop" || last.stopReason === "length")) {
 						const text = last.content
 							.filter((part) => part.type === "text")

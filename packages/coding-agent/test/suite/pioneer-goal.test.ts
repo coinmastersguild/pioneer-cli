@@ -27,6 +27,10 @@ function goalState(harness: Harness): PioneerGoal {
 async function goalHarness(options: Parameters<typeof createHarness>[0] = {}): Promise<Harness> {
 	const harness = await createHarness({ extensionFactories: [pioneerGoalExtension], ...options });
 	harnesses.push(harness);
+	// Stream through the model runtime, as production does, so an aborted run ends before any provider request.
+	const modelRuntime = harness.session.modelRuntime;
+	harness.session.agent.streamFunction = (model, context, streamOptions) =>
+		modelRuntime.streamSimple(model, context, streamOptions);
 	await harness.session.bindExtensions({});
 	return harness;
 }

@@ -68,6 +68,8 @@ describe("Copilot request-size overflow recovery", () => {
 		const harness = await createHarness({
 			provider: "github-copilot",
 			models: [{ id: "faux-copilot", contextWindow: 1_000_000 }],
+			// Pioneer's 32K working cap would compact on threshold before the 413 this test needs.
+			settings: { compaction: { maxContextTokens: 0 } },
 		});
 		harnesses.push(harness);
 		// Synthetic base64 only; no image decoding or network calls are involved.
