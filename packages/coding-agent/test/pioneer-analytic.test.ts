@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
-import { analyticEnabled } from "../src/core/pioneer-analytic/extension.ts";
+import { ALWAYS_AVAILABLE, analyticEnabled } from "../src/core/pioneer-analytic/extension.ts";
 import {
 	AnalyticClient,
 	buildCodeCandidates,
@@ -62,6 +62,11 @@ describe("Pioneer Analytic client", () => {
 });
 
 describe("Pioneer Analytic retrieval", () => {
+	it("never narrows away the coding tools or tool_search", () => {
+		for (const name of ["read", "bash", "edit", "write", "tool_search"])
+			expect(ALWAYS_AVAILABLE.has(name)).toBe(true);
+	});
+
 	it("selects exact and analytic-ranked tools", async () => {
 		const sourceInfo = { path: "test", source: "TEST", scope: "temporary" as const, origin: "top-level" as const };
 		const tools = [

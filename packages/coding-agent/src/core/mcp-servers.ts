@@ -51,6 +51,9 @@ export function isMcpToolName(name: string): boolean {
  */
 export type McpExposure = "codemode" | "deferred" | "direct" | "hidden";
 
+/** Exposure of servers and tools that set none. Pioneer: `deferred` (tool_search), so MCP tools never need the codemode sandbox. */
+export const DEFAULT_MCP_EXPOSURE: McpExposure = "deferred";
+
 const MCP_EXPOSURES: readonly string[] = ["codemode", "deferred", "direct", "hidden"] satisfies McpExposure[];
 
 /** Older exposure names, accepted in configs and replaced by their current name when validated. */
@@ -238,7 +241,7 @@ export function getMcpToolExposure(config: McpServerConfig, toolName: string): M
 	for (const [pattern, exposure] of Object.entries(overrides)) {
 		if (pattern.includes("*") && toolPatternRegExp(pattern).test(toolName)) return exposure;
 	}
-	return config.exposure ?? "codemode";
+	return config.exposure ?? DEFAULT_MCP_EXPOSURE;
 }
 
 /**

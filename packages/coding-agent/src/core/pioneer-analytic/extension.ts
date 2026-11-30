@@ -24,11 +24,16 @@ const SOURCE_EXTENSIONS = new Set([
 	".tsx",
 ]);
 const SKIP_DIRS = new Set([".git", ".next", "build", "coverage", "dist", "node_modules", "target", "vendor"]);
-const ALWAYS_AVAILABLE = new Set([
+/** Kept active whatever the per-prompt selection: the coding tools, and tool_search so deferred MCP tools stay reachable. */
+export const ALWAYS_AVAILABLE = new Set([
 	"read",
+	"bash",
+	"edit",
+	"write",
 	"grep",
 	"find",
 	"ls",
+	"tool_search",
 	"core_memory_search",
 	"core_memory_save",
 	"core_analytic_evaluate",

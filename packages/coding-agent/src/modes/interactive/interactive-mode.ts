@@ -3,6 +3,7 @@
  * Handles TUI rendering and user interaction, delegating business logic to AgentSession.
  */
 
+import { parseContextCapArg } from "../../core/context-cap.ts";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -1277,6 +1278,11 @@ export class InteractiveMode {
 		}
 
 		void this.maybeWarnAboutAnthropicSubscriptionAuth();
+		this.session.onContextCapLowered = (from, to) =>
+			this.showWarning(
+				`Context overflow: lowered cap ${from.toLocaleString()} → ${to.toLocaleString()} and saved for this model. /context to change.`,
+			);
+		void this.offerLargerContext();
 
 		if (
 			IS_PIONEER_DISTRIBUTION &&
@@ -3540,6 +3546,11 @@ export class InteractiveMode {
 				const customInstructions = text.startsWith("/compact ") ? text.slice(9).trim() : undefined;
 				this.editor.setText("");
 				await this.handleCompactCommand(customInstructions);
+				return;
+			}
+			if (text === "/context" || text.startsWith("/context ")) {
+				this.editor.setText("");
+				await this.handleContextCommand(text.slice(8));
 				return;
 			}
 			if (text === "/reload") {
@@ -7361,6 +7372,41 @@ export class InteractiveMode {
 
 		this.bashComponent = undefined;
 		this.ui.requestRender();
+	}
+
+	/** `/context [N|max|reset]`: show, live-set, or reset the remembered working-context cap. */
+	private async handleContextCommand(arg: string): Promise<void> {
+		const parsed = parseContextCapArg(arg);
+		if (parsed.kind === "error") {
+			this.showWarning(parsed.message);
+			return;
+		}
+		const apiWindow = parsed.kind === "set" ? undefined : await this.session.detectApiContextWindow();
+		if (parsed.kind === "set") {
+			this.session.setContextCap(parsed.tokens);
+		} else if (parsed.kind === "reset") {
+			this.session.setContextCap(undefined);
+		} else if (parsed.kind === "max") {
+			if (!apiWindow) {
+				this.showWarning("The API did not report a context window; use /context <tokens> instead.");
+				return;
+			}
+			this.session.setContextCap(apiWindow);
+		}
+		const cap = this.session.getContextCap();
+		const api = apiWindow ? `; API window ${apiWindow.toLocaleString()}` : "";
+		this.showStatus(`Context cap ${cap > 0 ? cap.toLocaleString() : "off"}${api}`);
+	}
+
+	/** On startup, offer a larger cap when the API reports more room than the current cap allows. */
+	private async offerLargerContext(): Promise<void> {
+		const apiWindow = await this.session.detectApiContextWindow();
+		const cap = this.session.getContextCap();
+		if (apiWindow && cap > 0 && apiWindow > cap) {
+			this.showStatus(
+				`API supports ${apiWindow.toLocaleString()} tokens of context; cap is ${cap.toLocaleString()}. /context max to use it.`,
+			);
+		}
 	}
 
 	private async handleCompactCommand(customInstructions?: string): Promise<void> {

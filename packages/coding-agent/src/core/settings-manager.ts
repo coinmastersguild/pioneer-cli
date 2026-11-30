@@ -858,6 +858,22 @@ export class SettingsManager {
 		return this.getCompactionTokenSetting("maxContextTokens", model);
 	}
 
+	/** Persist a per-model working-context cap; undefined clears it back to the ordinary setting. */
+	setCompactionMaxContextTokens(model: Pick<Model<string>, "provider" | "id">, tokens: number | undefined): void {
+		const key = `${model.provider}/${model.id}`;
+		this.globalSettings.compaction ??= {};
+		const compaction = this.globalSettings.compaction;
+		const overrides = { ...(compaction.modelOverrides ?? {}) };
+		const entry = { ...(overrides[key] ?? {}) };
+		if (tokens === undefined) delete entry.maxContextTokens;
+		else entry.maxContextTokens = tokens;
+		if (Object.keys(entry).length > 0) overrides[key] = entry;
+		else delete overrides[key];
+		compaction.modelOverrides = overrides;
+		this.markModified("compaction", "modelOverrides");
+		this.save();
+	}
+
 	getCompactionKeepRecentTokens(model?: Pick<Model<string>, "provider" | "id">): number {
 		return this.getCompactionTokenSetting("keepRecentTokens", model);
 	}

@@ -147,6 +147,10 @@
         {
           "title": "Privacy",
           "path": "privacy.md"
+        },
+        {
+          "title": "Local Office and Core",
+          "path": "local-office-core.md"
         }
       ]
     },

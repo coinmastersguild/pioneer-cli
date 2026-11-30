@@ -696,7 +696,7 @@ return { docs, sameForAliases: aliases.every((alias) => JSON.stringify(alias) ==
 		expect(harness.session.getActiveToolNames()).toEqual([]);
 	});
 
-	/** A server named `slow` whose answer to `initialize` takes `initializeDelayMs`, without waiting for it. */
+	/** A codemode server (unless `config.exposure` says otherwise) named `slow` whose answer to `initialize` takes `initializeDelayMs`, without waiting for it. */
 	async function setupSlow(
 		config: {
 			exposure?: McpExposure;
@@ -710,7 +710,11 @@ return { docs, sameForAliases: aliases.every((alias) => JSON.stringify(alias) ==
 		const calls: string[] = [];
 		const notifications: string[] = [];
 		const { name = "slow", instructions, ...serverConfig } = config;
-		const entry: McpServerEntry = { name, config: { url: "http://unused.invalid", ...serverConfig }, source: "test" };
+		const entry: McpServerEntry = {
+			name,
+			config: { url: "http://unused.invalid", exposure: "codemode", ...serverConfig },
+			source: "test",
+		};
 		const harness = await createHarness({
 			initialActiveToolNames: [],
 			extensionFactories: [
@@ -1045,7 +1049,7 @@ describe("AgentSession MCP servers registered by extensions", () => {
 		if (!api) throw new Error("No extension API");
 		const pi = api;
 
-		pi.registerMcpServer("late", { url: "http://late.invalid" });
+		pi.registerMcpServer("late", { url: "http://late.invalid", exposure: "codemode" });
 		await vi.waitFor(() => expect(harness.session.getCallableToolNames()).toContain("mcp__late__search"));
 		expect(connected.map((entry) => entry.name)).toEqual(["late"]);
 		// Codemode-exposed tools need the codemode tool, which is activated for them.

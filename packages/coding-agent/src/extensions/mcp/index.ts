@@ -6,12 +6,12 @@
  * in `mcp.json` takes precedence over a registered server of the same name. Connections run in the
  * background: the first prompt waits only for servers with `direct` tools, and codemode scripts,
  * `tool_search`, and the resource tools wait for the servers they need when they run. Tools are
- * registered as `mcp__<server>__<tool>`. By default (`"exposure": "codemode"`) the tools are only
+ * registered as `mcp__<server>__<tool>`. With `"exposure": "codemode"` the tools are only
  * callable from codemode scripts, which keeps MCP tools out of the model's tool declarations and
  * the codemode description: scripts find the tools with `searchTools()` and the server instructions
  * with `describeNamespace()`. The codemode tool is activated for that unless `autoEnableCodemode` is
  * false. `"deferred"` declares the tools to the model once the `tool_search` tool loads them, and
- * activates `tool_search` instead of codemode.
+ * activates `tool_search` instead of codemode; it is the default (`DEFAULT_MCP_EXPOSURE`).
  * `"exposure": "direct"` declares them to the model right away, and `"hidden"` makes them
  * unreachable. `toolExposure` overrides the exposure of single tools. Servers with resources are
  * reached through Codex's `list_mcp_resources`, `list_mcp_resource_templates`, and
@@ -37,7 +37,7 @@ import type {
 	ExtensionFactory,
 	ToolDefinition,
 } from "../../core/extensions/types.ts";
-import { mcpNamespace } from "../../core/mcp-servers.ts";
+import { DEFAULT_MCP_EXPOSURE, mcpNamespace } from "../../core/mcp-servers.ts";
 import type { ModelRegistry } from "../../core/model-registry.ts";
 import { openBrowser } from "../../utils/open-browser.ts";
 import { CODEMODE_TOOL_NAME, isCodemodeTool } from "../codemode/tool.ts";
@@ -133,7 +133,7 @@ function isEnabled(server: Pick<McpServer, "entry">): boolean {
 }
 
 function exposureOf(entry: McpServerEntry): McpExposure {
-	return entry.config.exposure ?? "codemode";
+	return entry.config.exposure ?? DEFAULT_MCP_EXPOSURE;
 }
 
 /** Exposures the server's tools can have, known from its config before it connects. */

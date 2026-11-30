@@ -256,6 +256,11 @@ export async function launchPrivateCli(args: string[], run: (args: string[]) => 
 			await createPioneerProject(name, options.privateMode, options.encryptWorkspace);
 			return;
 		}
+		// Headless and self-confining (Seatbelt): no vault prompt, and no plaintext child hop outside it.
+		if (options.args[0] === "worker") {
+			await run(options.args);
+			return;
+		}
 		if (options.args[0] === "setup" && options.args.length !== 1)
 			throw new Error("Usage: pioneer [--transparent] setup");
 		const command = options.args[0] === "vault" ? options.args[1] : undefined;

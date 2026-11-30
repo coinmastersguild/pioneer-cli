@@ -82,7 +82,8 @@ describe("AgentSession compaction model overrides", () => {
 
 			expect(preparations).toHaveLength(1);
 			expect(preparations[0]?.preparation.settings).toEqual({
-				maxContextTokens: 32768,
+				// An explicit provider overflow lowers the working-context cap (context-cap.ts floor: 4096).
+				maxContextTokens: path === "overflow" ? 4096 : 32768,
 				enabled: path !== "manual",
 				reserveTokens: 2000,
 				keepRecentTokens: 150,
