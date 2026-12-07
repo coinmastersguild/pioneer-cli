@@ -131,7 +131,14 @@ describe("pioneer_dispatch", () => {
 	it("runs tasks in separate worktrees, gates on the check, and leaves the checkout alone", async () => {
 		const started = await callTool(
 			"pioneer_dispatch",
-			{ tasks: [{ prompt: "create a.txt" }, { prompt: "create b.md" }], check: "test ! -f b.md", parallel: 2 },
+			{
+				tasks: [
+					{ prompt: "create a.txt", paths: ["a.txt"] },
+					{ prompt: "create b.md", paths: ["b.md"] },
+				],
+				check: 'case "$PIONEER_TASK_PATHS" in *.md) exit 1;; esac',
+				parallel: 2,
+			},
 			engines,
 			root,
 		);
