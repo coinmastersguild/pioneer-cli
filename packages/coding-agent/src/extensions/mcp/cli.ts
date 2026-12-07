@@ -9,7 +9,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import chalk from "chalk";
-import { APP_NAME, CONFIG_DIR_NAME } from "../../config.ts";
+import { APP_NAME, CONFIG_DIR_NAME, VERSION } from "../../config.ts";
+import { AuthStorage } from "../../core/auth-storage.ts";
 import { validateMcpServerConfig } from "../../core/mcp-servers.ts";
 import { ProjectTrustStore } from "../../core/trust-manager.ts";
 import { openBrowser } from "../../utils/open-browser.ts";
@@ -37,6 +38,7 @@ const HELP = `${chalk.bold("Usage:")}
   ${APP_NAME} mcp list [--json]
   ${APP_NAME} mcp login <server> [--timeout <seconds>]
   ${APP_NAME} mcp logout <server>
+  ${APP_NAME} mcp serve
 
 Configure and check MCP servers and sign in to OAuth servers without starting a session.
 Reads ~/${CONFIG_DIR_NAME}/agent/mcp.json and, in trusted projects, ${CONFIG_DIR_NAME}/mcp.json.
@@ -47,6 +49,8 @@ Commands:
   list                    Show state, tools, and errors (exits 1 on failure)
   login <server>          Sign in through the browser
   logout <server>         Delete the stored OAuth credentials
+  serve                   Run the Pioneer tools as a stdio MCP server, e.g.
+                          claude mcp add -s user pioneer -- ${APP_NAME} mcp serve
 
 Options for add and remove:
   -l, --local             Use ${CONFIG_DIR_NAME}/mcp.json in the current project instead of the global file
@@ -182,6 +186,24 @@ function parseOptions(
 }
 
 /** Run `pi mcp <args>` and return the exit code. */
+/** `mcp serve`: stdout carries protocol messages only, so every message here goes to stderr. */
+async function serve(options: McpCommandOptions, error: (line: string) => void): Promise<number> {
+	const stored = await AuthStorage.create(join(options.agentDir, "auth.json")).read("pioneer");
+	const apiKey =
+		process.env.PIONEER_API_KEY?.trim() ||
+		(stored?.type === "oauth" ? stored.access : stored?.type === "api_key" ? stored.key : undefined);
+	if (!apiKey) {
+		error(`No Pioneer key. Sign in with "${APP_NAME}" (/login) or set PIONEER_API_KEY.`);
+		return 1;
+	}
+	const [{ createEngines }, { serveStdio }] = await Promise.all([
+		import("../../core/pioneer-tools/engines.ts"),
+		import("../../core/pioneer-tools/serve.ts"),
+	]);
+	await serveStdio({ engines: createEngines(apiKey), root: options.cwd, version: VERSION });
+	return 0;
+}
+
 export async function runMcpCommand(args: string[], options: McpCommandOptions): Promise<number> {
 	const log = options.log ?? ((line: string) => console.log(line));
 	const error = options.error ?? ((line: string) => console.error(line));
@@ -190,6 +212,8 @@ export async function runMcpCommand(args: string[], options: McpCommandOptions):
 		log(HELP);
 		return 0;
 	}
+
+	if (command === "serve") return serve(options, error);
 
 	const projectConfig = join(options.cwd, CONFIG_DIR_NAME, "mcp.json");
 	if (command === "add" || command === "remove") {
