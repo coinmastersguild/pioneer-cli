@@ -7,9 +7,10 @@ import type { Model } from "../types.ts";
 export const PIONEER_KEYS_URL = "https://alpha.pioneers.dev/keys";
 export const PIONEER_GLM53_MODEL_ID = "glm-5.3-flash-local";
 
+/** Alpha resolves `default` to its current model (Beast, else private Venice), so the CLI never pins one. */
 export const PIONEER_MODEL: Model<"openai-completions"> = {
-	id: "auto",
-	name: "Pioneer Auto",
+	id: "default",
+	name: "Pioneer Default",
 	api: "openai-completions",
 	provider: "pioneer",
 	baseUrl: "https://alpha.pioneers.dev/api/v1/code",
@@ -46,32 +47,41 @@ export function pioneerProvider(oauth?: OAuthAuth, apiKeyLogin?: ApiKeyAuth["log
 			const catalog = await response.json();
 			const data = catalog && typeof catalog === "object" && "data" in catalog ? catalog.data : undefined;
 			if (!Array.isArray(data)) throw new Error("Invalid Pioneer model catalog.");
-			const glm = data.find((model) => model?.id === PIONEER_GLM53_MODEL_ID);
-			const contextWindow = glm?.context_window;
-			const maxTokens = glm?.max_output_tokens;
-			if (
-				typeof contextWindow !== "number" ||
-				!Number.isSafeInteger(contextWindow) ||
-				typeof maxTokens !== "number" ||
-				!Number.isSafeInteger(maxTokens) ||
-				maxTokens <= 0 ||
-				maxTokens >= contextWindow
-			)
-				return [];
+			const capacity = (id: string) => {
+				const record = data.find((model) => model?.id === id);
+				const contextWindow = record?.context_window;
+				const maxTokens = record?.max_output_tokens;
+				if (
+					typeof contextWindow !== "number" ||
+					!Number.isSafeInteger(contextWindow) ||
+					typeof maxTokens !== "number" ||
+					!Number.isSafeInteger(maxTokens) ||
+					maxTokens <= 0 ||
+					maxTokens >= contextWindow
+				)
+					return undefined;
+				return { contextWindow, maxTokens };
+			};
+			const live = capacity(PIONEER_MODEL.id);
+			const glm = capacity(PIONEER_GLM53_MODEL_ID);
 			return [
-				{
-					...PIONEER_MODEL,
-					id: PIONEER_GLM53_MODEL_ID,
-					name: "GLM-5.3 Flash (Beast)",
-					input: ["text"],
-					contextWindow,
-					maxTokens,
-					compat: {
-						...PIONEER_MODEL.compat,
-						supportsReasoningEffort: false,
-						thinkingFormat: "qwen-chat-template",
-					},
-				},
+				...(live ? [{ ...PIONEER_MODEL, ...live }] : []),
+				...(glm
+					? [
+							{
+								...PIONEER_MODEL,
+								id: PIONEER_GLM53_MODEL_ID,
+								name: "GLM-5.3 Flash (Beast)",
+								input: ["text" as const],
+								...glm,
+								compat: {
+									...PIONEER_MODEL.compat,
+									supportsReasoningEffort: false,
+									thinkingFormat: "qwen-chat-template" as const,
+								},
+							},
+						]
+					: []),
 			];
 		},
 		api: openAICompletionsApi(),

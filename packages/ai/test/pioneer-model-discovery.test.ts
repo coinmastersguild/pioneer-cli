@@ -18,7 +18,10 @@ describe("Pioneer model discovery", () => {
 		fetchCatalog.mockImplementation(async (_url, init) => {
 			expect(new Headers(init?.headers).get("authorization")).toBe("Bearer synthetic-key");
 			return Response.json({
-				data: [{ id: PIONEER_GLM53_MODEL_ID, context_window: 1048576, max_output_tokens: 16384 }],
+				data: [
+					{ id: "default", context_window: 262144, max_output_tokens: 16384 },
+					{ id: PIONEER_GLM53_MODEL_ID, context_window: 1048576, max_output_tokens: 16384 },
+				],
 			});
 		});
 		expect(models.getModel("pioneer", PIONEER_GLM53_MODEL_ID)).toBeUndefined();
@@ -28,10 +31,11 @@ describe("Pioneer model discovery", () => {
 			contextWindow: 1048576,
 			maxTokens: 16384,
 		});
-		expect(models.getModel("pioneer", "auto")).toEqual(PIONEER_MODEL);
+		expect(models.getModel("pioneer", "default")).toEqual({ ...PIONEER_MODEL, contextWindow: 262144 });
 
 		fetchCatalog.mockImplementation(async () => Response.json({ data: [] }));
 		expect((await models.refresh()).errors.size).toBe(0);
 		expect(models.getModel("pioneer", PIONEER_GLM53_MODEL_ID)).toBeUndefined();
+		expect(models.getModel("pioneer", "default")).toEqual(PIONEER_MODEL);
 	});
 });

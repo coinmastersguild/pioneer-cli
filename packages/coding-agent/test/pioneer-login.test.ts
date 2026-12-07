@@ -73,7 +73,7 @@ describe("Pioneer browser sign-in", () => {
 			expect.objectContaining({ headers: { Authorization: `Bearer ${KEY}` }, redirect: "error" }),
 		);
 		expect(await credentials.read("pioneer")).toEqual({ type: "api_key", key: KEY });
-		expect(runtime.getAvailableSnapshot().map(({ provider, id }) => `${provider}/${id}`)).toEqual(["pioneer/auto"]);
+		expect(runtime.getAvailableSnapshot().map(({ provider, id }) => `${provider}/${id}`)).toEqual(["pioneer/default"]);
 	});
 
 	it("keeps the existing key when Alpha rejects a pasted replacement", async () => {
@@ -212,13 +212,13 @@ describe("Pioneer browser sign-in", () => {
 			await result;
 			expect(await credentials.read("pioneer")).toMatchObject({ type: "oauth", access: KEY });
 			const restored = await ModelRuntime.create({ credentials, modelsPath: null });
-			expect(restored.getModel("pioneer", "auto")).toMatchObject({
+			expect(restored.getModel("pioneer", "default")).toMatchObject({
 				baseUrl: `${ORIGIN}/api/v1/code`,
 				contextWindow: 524288,
 				maxTokens: 16384,
 			});
 			expect((await restored.getAuth("pioneer"))?.auth.apiKey).toBe(KEY);
-			expect((await restored.getAvailable("pioneer")).map((model) => model.id)).toEqual(["auto"]);
+			expect((await restored.getAvailable("pioneer")).map((model) => model.id)).toEqual(["default"]);
 		} finally {
 			controller.abort();
 			await result.catch(() => {});
@@ -235,7 +235,7 @@ describe("Pioneer browser sign-in", () => {
 			modelsPath: null,
 		});
 		const options = { modelRuntime, scopedModels: [], isContinuing: false };
-		expect((await findInitialModel(options)).model).toMatchObject({ provider: "pioneer", id: "auto" });
+		expect((await findInitialModel(options)).model).toMatchObject({ provider: "pioneer", id: "default" });
 		expect((await modelRuntime.getAuth("pioneer"))?.auth.apiKey).toBe(KEY);
 		expect(
 			(await findInitialModel({ ...options, cliProvider: "anthropic", cliModel: "claude-opus-4-8" })).model,
