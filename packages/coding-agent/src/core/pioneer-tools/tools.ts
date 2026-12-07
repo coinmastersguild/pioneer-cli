@@ -177,6 +177,11 @@ export const TOOL_DEFINITIONS = [
 					description: "Shell command run in each worktree after the worker; non-zero exit fails the task.",
 				},
 				parallel: { type: "integer", minimum: 1, maximum: 16, description: "Workers at once (default 8)." },
+				repo: {
+					type: "string",
+					description:
+						"Git repo to work in, relative to the project or absolute (e.g. a submodule). Default: the project.",
+				},
 				thinking: {
 					type: "string",
 					enum: ["off", "low", "medium", "high"],
@@ -320,7 +325,7 @@ export async function callTool(
 				if (tasks.some((t: any) => typeof t?.prompt !== "string" || !t.prompt.trim()))
 					return text("every task needs a prompt", true);
 				const parallel = Number.isInteger(args.parallel) ? Math.min(Math.max(args.parallel, 1), MAX_PARALLEL) : 8;
-				const job = startJob(root, tasks, {
+				const job = startJob(args.repo ? resolve(root, String(args.repo)) : root, tasks, {
 					instructions: args.instructions,
 					check: args.check,
 					thinking: ["off", "low", "medium", "high"].includes(args.thinking) ? args.thinking : "off",

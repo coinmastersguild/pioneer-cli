@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -135,6 +144,24 @@ describe("pioneer_dispatch", () => {
 		expect(readFileSync(patch, "utf8")).toContain("+made by worker");
 		expect(existsSync(join(root, "a.txt"))).toBe(false);
 		expect(execFileSync("git", ["worktree", "list"], { cwd: root }).toString().trim().split("\n")).toHaveLength(1);
+	});
+
+	it("works in another repo given by `repo`", async () => {
+		const other = mkdtempSync(join(tmpdir(), "pioneer-repo-"));
+		writeFileSync(join(other, "x.txt"), "x\n");
+		execFileSync("git", ["init", "-q"], { cwd: other });
+		execFileSync("git", ["add", "."], { cwd: other });
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], { cwd: other });
+		const started = await callTool(
+			"pioneer_dispatch",
+			{ tasks: [{ prompt: "create c.txt" }], repo: other },
+			engines,
+			root,
+		);
+		const id = started.content[0].text.match(/job (\w+)/)![1];
+		const status = (await callTool("pioneer_job", { job: id, wait_seconds: 30 }, engines, root)).content[0].text;
+		expect(status).toContain(`Apply in ${realpathSync(other)}`);
+		rmSync(other, { recursive: true, force: true });
 	});
 
 	it("validates input", async () => {
