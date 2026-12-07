@@ -9,6 +9,7 @@ import pioneerCoreExtension from "./pioneer-core.ts";
 import pioneerGoalExtension from "./pioneer-goal.ts";
 import pioneerIntroExtension from "./pioneer-intro.ts";
 import pioneerOfficeExtension from "./pioneer-office.ts";
+import pioneerSystemExtension from "./pioneer-system.ts";
 import toolSearchExtension from "./tool-search/index.ts";
 
 export const builtInExtensions: InlineExtension[] = [
@@ -18,6 +19,7 @@ export const builtInExtensions: InlineExtension[] = [
 	{ name: "pioneer-intro", factory: pioneerIntroExtension, builtin: true },
 	{ name: "pioneer-office", factory: pioneerOfficeExtension, builtin: true },
 	{ name: "pioneer-analytic", factory: createPioneerAnalyticExtension, builtin: true },
+	{ name: "pioneer-system", factory: pioneerSystemExtension, builtin: true },
 	...(IS_PIONEER_DISTRIBUTION ? [] : [{ name: "llama.cpp", factory: llamaExtension, builtin: true }]),
 	// Replaceable: an extension that registers `codemode`, `tool_search`, or `/mcp` (such as a third-party
 	// MCP extension) takes over instead of running alongside the built-in one.
