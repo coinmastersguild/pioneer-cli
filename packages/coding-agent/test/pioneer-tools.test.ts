@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -29,6 +29,12 @@ const engines = {
 	},
 	analyticClient: undefined as any,
 	defaultIsBeast: async () => true,
+	// Fake worker: writes the file named in its prompt.
+	runner: async (cwd: string, prompt: string) => {
+		const name = prompt.match(/create (\S+)/)?.[1];
+		if (name) writeFileSync(join(cwd, name), "made by worker\n");
+		return { code: 0, output: `created ${name}` };
+	},
 } as PioneerEngines;
 
 beforeAll(() => {
@@ -41,6 +47,8 @@ beforeAll(() => {
 	writeFileSync(join(root, ".env"), "SECRET=1\n");
 	symlinkSync(join(outside, "secret.txt"), join(root, "link.txt"));
 	execFileSync("git", ["init", "-q"], { cwd: root });
+	execFileSync("git", ["add", "src"], { cwd: root });
+	execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], { cwd: root });
 });
 afterAll(() => {
 	rmSync(root, { recursive: true, force: true });
@@ -110,6 +118,31 @@ describe("pioneer tools", () => {
 	});
 });
 
+describe("pioneer_dispatch", () => {
+	it("runs tasks in separate worktrees, gates on the check, and leaves the checkout alone", async () => {
+		const started = await callTool(
+			"pioneer_dispatch",
+			{ tasks: [{ prompt: "create a.txt" }, { prompt: "create b.md" }], check: "test ! -f b.md", parallel: 2 },
+			engines,
+			root,
+		);
+		const id = started.content[0].text.match(/job (\w+)/)![1];
+		const status = (await callTool("pioneer_job", { job: id, wait_seconds: 30 }, engines, root)).content[0].text;
+		expect(status).toMatch(/finished .* 1 done, 1 failed/);
+		expect(status).toMatch(/#0 done · check pass .*1 file changed/);
+		expect(status).toMatch(/#1 failed · check fail/);
+		const patch = status.match(/(\S+w0\.patch)/)![1];
+		expect(readFileSync(patch, "utf8")).toContain("+made by worker");
+		expect(existsSync(join(root, "a.txt"))).toBe(false);
+		expect(execFileSync("git", ["worktree", "list"], { cwd: root }).toString().trim().split("\n")).toHaveLength(1);
+	});
+
+	it("validates input", async () => {
+		expect((await callTool("pioneer_dispatch", { tasks: [] }, engines, root)).isError).toBe(true);
+		expect((await callTool("pioneer_job", { job: "nope" }, engines, root)).isError).toBe(true);
+	});
+});
+
 describe("engines", () => {
 	it("bulk inference refuses the Venice fallback; defaultIsBeast reads the catalog", async () => {
 		const seen: { url: string; headers: Headers }[] = [];
@@ -155,6 +188,8 @@ describe("stdio MCP server", () => {
 			"pioneer_read",
 			"pioneer_find",
 			"pioneer_analytic",
+			"pioneer_dispatch",
+			"pioneer_job",
 		]);
 		expect(byId(3).result.content[0].text).toMatch(/^answer/);
 		expect(byId(null).error.code).toBe(-32700);
