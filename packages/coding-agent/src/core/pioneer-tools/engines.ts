@@ -3,6 +3,7 @@
  * (typed answers, no output tokens). Both bill the owner's Pioneer credits, not Claude's.
  */
 import { AnalyticClient, type AnalyticQuestion, type AnalyticResult } from "../pioneer-analytic/client.ts";
+import { cliRunner, type WorkerRunner } from "./workers.ts";
 
 export const PIONEER_BASE_URL = (process.env.PIONEER_BASE_URL ?? "https://alpha.pioneers.dev").replace(/\/+$/, "");
 
@@ -30,6 +31,8 @@ export interface PioneerEngines {
 	analyticClient: AnalyticClient;
 	/** True when `default` currently resolves to Beast (vLLM), so bulk work will not bill Venice. */
 	defaultIsBeast(signal?: AbortSignal): Promise<boolean>;
+	/** Headless coding-agent workers for pioneer_dispatch. */
+	runner: WorkerRunner;
 }
 
 export function createEngines(apiKey: string, fetchImpl: typeof fetch = fetch): PioneerEngines {
@@ -42,6 +45,7 @@ export function createEngines(apiKey: string, fetchImpl: typeof fetch = fetch): 
 	});
 	return {
 		analyticClient,
+		runner: cliRunner(apiKey),
 		async inference({ messages, max_tokens, fallback = true }, signal) {
 			const response = await fetchImpl(`${PIONEER_BASE_URL}/api/v1/chat/completions`, {
 				method: "POST",

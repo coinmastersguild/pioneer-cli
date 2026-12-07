@@ -9,6 +9,10 @@ import type { AnalyticQuestion } from "../pioneer-analytic/client.ts";
 import { rankLexically } from "../pioneer-analytic/retrieval.ts";
 import { buildCodeCandidates, type TextFile } from "../pioneer-analytic/triage.ts";
 import type { PioneerEngines } from "./engines.ts";
+import { describeJob, getJob, startJob } from "./workers.ts";
+
+const MAX_TASKS = 64;
+const MAX_PARALLEL = 16;
 
 const MAX_FILE_CHARS = 200_000;
 const MAX_INFERENCE_CHARS = 600_000; // ~150k tokens, under the 262k `default` window
@@ -146,6 +150,58 @@ export const TOOL_DEFINITIONS = [
 			additionalProperties: false,
 		},
 	},
+	{
+		name: "pioneer_dispatch",
+		description:
+			"Run many coding tasks in parallel on Pioneer workers, each a headless coding agent on Pioneer's model in its own git worktree (detached at HEAD; uncommitted changes are not included). Returns a job id at once; poll pioneer_job. Each finished task leaves a patch file you apply with `git apply --3way`. Give a `check` command (e.g. a typecheck or test) and each worker must make it pass, so you only apply green patches. Best for many independent, well-specified edits: one task per file or module, with exact instructions.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				tasks: {
+					type: "array",
+					minItems: 1,
+					maxItems: 64,
+					items: {
+						type: "object",
+						properties: {
+							prompt: { type: "string", description: "Exact, self-contained instructions for this task." },
+							paths: { type: "array", items: { type: "string" }, description: "Files this task should touch." },
+						},
+						required: ["prompt"],
+						additionalProperties: false,
+					},
+				},
+				instructions: { type: "string", description: "Shared instructions prepended to every task." },
+				check: {
+					type: "string",
+					description: "Shell command run in each worktree after the worker; non-zero exit fails the task.",
+				},
+				parallel: { type: "integer", minimum: 1, maximum: 16, description: "Workers at once (default 8)." },
+				thinking: {
+					type: "string",
+					enum: ["off", "low", "medium", "high"],
+					description:
+						"Worker reasoning. Default off: fastest, fine for exact mechanical edits; raise it for tasks needing judgment.",
+				},
+			},
+			required: ["tasks"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "pioneer_job",
+		description:
+			"Status of a pioneer_dispatch job: per task done/failed, check result, diff stat and patch path. Waits up to `wait_seconds` for the job to finish first.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				job: { type: "string" },
+				wait_seconds: { type: "integer", minimum: 0, maximum: 600, description: "Default 0 (return now)." },
+			},
+			required: ["job"],
+			additionalProperties: false,
+		},
+	},
 ] as const;
 
 export async function callTool(
@@ -255,6 +311,32 @@ export async function callTool(
 				return text(
 					`${JSON.stringify(result.answers)}\n\n— Pioneer Analytics · ${result.usage?.input_tokens ?? "?"} input tokens · ${result.creditsCharged ?? "?"} credit(s)`,
 				);
+			}
+			case "pioneer_dispatch": {
+				const tasks = args?.tasks;
+				if (!Array.isArray(tasks) || tasks.length === 0 || tasks.length > MAX_TASKS) {
+					return text(`tasks must be 1-${MAX_TASKS} items`, true);
+				}
+				if (tasks.some((t: any) => typeof t?.prompt !== "string" || !t.prompt.trim()))
+					return text("every task needs a prompt", true);
+				const parallel = Number.isInteger(args.parallel) ? Math.min(Math.max(args.parallel, 1), MAX_PARALLEL) : 8;
+				const job = startJob(root, tasks, {
+					instructions: args.instructions,
+					check: args.check,
+					thinking: ["off", "low", "medium", "high"].includes(args.thinking) ? args.thinking : "off",
+					parallel,
+					runner: engines.runner,
+				});
+				return text(
+					`Started job ${job.id}: ${tasks.length} task(s), ${parallel} at a time, from ${job.base.slice(0, 9)}. Poll pioneer_job.`,
+				);
+			}
+			case "pioneer_job": {
+				const job = getJob(String(args?.job ?? ""));
+				if (!job) return text(`No job ${args?.job} in this server`, true);
+				const wait = Number.isInteger(args.wait_seconds) ? Math.min(Math.max(args.wait_seconds, 0), 600) : 0;
+				if (wait > 0) await Promise.race([job.done, new Promise((r) => setTimeout(r, wait * 1000))]);
+				return text(describeJob(job));
 			}
 			default:
 				return text(`Unknown tool: ${name}`, true);
