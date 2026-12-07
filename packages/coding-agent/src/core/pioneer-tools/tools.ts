@@ -174,7 +174,8 @@ export const TOOL_DEFINITIONS = [
 				instructions: { type: "string", description: "Shared instructions prepended to every task." },
 				check: {
 					type: "string",
-					description: "Shell command run in each worktree after the worker; non-zero exit fails the task.",
+					description:
+						"Shell command run in each worktree after the worker; non-zero exit fails the task. The task's paths are in $PIONEER_TASK_PATHS (space-separated).",
 				},
 				parallel: { type: "integer", minimum: 1, maximum: 16, description: "Workers at once (default 8)." },
 				repo: {

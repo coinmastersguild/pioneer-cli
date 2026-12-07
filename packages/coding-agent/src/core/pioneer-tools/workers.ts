@@ -98,9 +98,11 @@ function linkNodeModules(top: string, tree: string) {
 	}
 }
 
-function runCheck(cwd: string, command: string): { ok: boolean; output: string } {
+/** The task's paths arrive as PIONEER_TASK_PATHS (space-separated) so one command can check each task. */
+function runCheck(cwd: string, command: string, paths: string[] = []): { ok: boolean; output: string } {
 	try {
 		const output = execFileSync("sh", ["-c", command], {
+			env: { ...process.env, PIONEER_TASK_PATHS: paths.join(" ") },
 			cwd,
 			timeout: CHECK_TIMEOUT_MS,
 			stdio: "pipe",
@@ -150,7 +152,7 @@ export function startJob(
 			const prompt = workerPrompt(tasks[state.index], options.instructions, options.check);
 			const { code, output } = await options.runner(tree, prompt, timeout, options.thinking);
 			if (options.check) {
-				const result = runCheck(tree, options.check);
+				const result = runCheck(tree, options.check, tasks[state.index].paths);
 				state.check = result.ok ? "pass" : "fail";
 				state.checkOutput = result.output.trim().slice(-400);
 			}
