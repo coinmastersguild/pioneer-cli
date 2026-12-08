@@ -28,7 +28,7 @@ try {
 	const models = execFileSync(process.execPath, [cli, "--list-models"], {
 		cwd: directory, env: { ...env, PIONEER_API_KEY: "offline-pioneer-key", ANTHROPIC_API_KEY: "offline-unused-key" }, encoding: "utf8",
 	});
-	if (!/^pioneer\s+auto\s/m.test(models) || /^anthropic\s/m.test(models)) throw new Error("Expected only Pioneer models");
+	if (!/^pioneer\s+default\s/m.test(models) || /^anthropic\s/m.test(models)) throw new Error("Expected only Pioneer models");
 	writeFileSync(join(directory, "sdk-smoke.mjs"), `import assert from 'node:assert/strict';\nimport { createAgentSession, PioneerCoreClient, createPioneerCoreExtension, createPioneerAnalyticExtension, createPioneerGoalExtension, readPioneerGoal } from '${pioneerPackageName}';\nassert.equal(typeof createAgentSession, 'function');\nassert.equal(typeof PioneerCoreClient, 'function');\nassert.equal(typeof createPioneerCoreExtension, 'function');\nassert.equal(typeof createPioneerAnalyticExtension, 'function');\nassert.equal(typeof createPioneerGoalExtension, 'function');\nassert.equal(typeof readPioneerGoal, 'function');\n`);
 	execFileSync(process.execPath, [join(directory, "sdk-smoke.mjs")], { cwd: directory, env, stdio: "inherit" });
 	writeFileSync(join(directory, "context-smoke.mjs"), `import assert from 'node:assert/strict';\nimport { SettingsManager } from '${pioneerPackageName}';\nassert.deepEqual(SettingsManager.inMemory().getCompactionSettings(), { enabled: true, maxContextTokens: 32768, reserveTokens: 8192, keepRecentTokens: 8192 });\n`);
@@ -39,13 +39,13 @@ try {
 	if (process.argv.includes("--live")) {
 		const envFile = join(root, ".env");
 		const args = [...(existsSync(envFile) ? ["--env-file", envFile] : []), cli,
-			"--provider", "pioneer", "--model", "auto", "--print", "--no-session", "--no-extensions",
+			"--provider", "pioneer", "--model", "default", "--print", "--no-session", "--no-extensions",
 			"--no-context-files", "--no-skills", "--no-prompt-templates", "Say exactly: ok"];
 		const response = execFileSync(process.execPath, args, {
 			cwd: directory, env: { ...env, PI_OFFLINE: "0", PIONEER_ANALYTIC_ENABLED: "0" }, encoding: "utf8", timeout: 60_000,
 		});
 		if (response.trim() !== "ok") throw new Error("Live Pioneer prompt did not return the expected response");
-		console.log("Live Pioneer auto prompt passed.");
+		console.log("Live Pioneer default prompt passed.");
 	}
 	console.log(`Installed ${artifact.name}@${artifact.version}: CLI, SDK, Core/analytics/goal exports, offline codemode, and goal execution passed.`);
 } finally {
